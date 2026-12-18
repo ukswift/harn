@@ -12,19 +12,22 @@ export const MODEL = {
   HAIKU: "claude-haiku-4-5",
 };
 
+const messages = [];
 export async function sendMessage(text, model = MODEL.HAIKU) {
-  const clean = typeof text === "string" ? text.trim() : "";
-  if (!clean) {
+  const cleanMsg = typeof text === "string" ? text.trim() : "";
+  if (!cleanMsg) {
     throw new Error("sendMessage requires non-empty text");
   }
+  messages.push({ role: "user", content: cleanMsg });
 
   const client = new Anthropic();
   const msg = await client.messages.create({
     model,
     max_tokens: 1024,
-    messages: [{ role: "user", content: clean }],
+    messages: messages,
   });
 
+  messages.push({ role: "assistant", content: msg.content });
   return msg.content
     .filter((block) => block.type === "text")
     .map((block) => block.text)
@@ -43,6 +46,16 @@ async function main() {
     process.loadEnvFile(".env.local");
   } catch {}
 
+  for (;;) {
+    try {
+      await runOnce();
+    } catch (err) {
+      output.write(`${DIM}  error: ${err.message}${RESET}\n`);
+    }
+  }
+}
+
+async function runOnce() {
   const rl = readline.createInterface({ input, output });
   const userMsg = (await rl.question(`\n${CYAN}you>${RESET} `)).trim();
   rl.close();
