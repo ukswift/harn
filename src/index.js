@@ -50,6 +50,7 @@ async function main() {
     try {
       await runOnce();
     } catch (err) {
+      if (err?.name === "AbortError") return;
       output.write(`${DIM}  error: ${err.message}${RESET}\n`);
     }
   }
@@ -57,8 +58,21 @@ async function main() {
 
 async function runOnce() {
   const rl = readline.createInterface({ input, output });
-  const userMsg = (await rl.question(`\n${CYAN}you>${RESET} `)).trim();
-  rl.close();
+
+  const controller = new AbortController();
+
+  rl.on("SIGINT", () => controller.abort());
+
+  let userMsg;
+  try {
+    userMsg = (
+      await rl.question(`\n${CYAN}you>${RESET} `, {
+        signal: controller.signal,
+      })
+    ).trim();
+  } finally {
+    rl.close();
+  }
 
   if (!userMsg) return;
 
