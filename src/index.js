@@ -2,6 +2,15 @@ import readline from "node:readline/promises";
 import { stdin as input, stdout as output, argv } from "node:process";
 import { pathToFileURL } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
+process.loadEnvFile(".env.local");
+const apiKey = process.env.DEEPSEEK_API_KEY;
+const baseURL = process.env.DEEPSEEK_BASE_URL;
+if (!apiKey) {
+  throw new Error("Missing DEEPSEEK_API_KEY in .env.local");
+}
+if (!baseURL) {
+  throw new Error("Missing DEEPSEEK_BASE_URL in .env.local");
+}
 
 // ---------- Core (no terminal I/O; importable by desktop, web, etc.) ----------
 
@@ -10,6 +19,7 @@ export const MODEL = {
   OPUS: "claude-opus-5-5",
   SONNET: "claude-sonnet-5",
   HAIKU: "claude-haiku-4-5",
+  DEEPSEEK_FLASH: "deepseek-flash",
 };
 
 const systemPrompt = `
@@ -23,26 +33,29 @@ const systemPrompt = `
   `;
 
 const messages = [];
-export async function sendMessage(text, model = MODEL.HAIKU) {
+export function sendMessage(text, model = MODEL.DEEPSEEK_FLASH) {
   const cleanMsg = typeof text === "string" ? text.trim() : "";
   if (!cleanMsg) {
     throw new Error("sendMessage requires non-empty text");
   }
   messages.push({ role: "user", content: cleanMsg });
 
-  const client = new Anthropic();
-  const msg = await client.messages.create({
+  const client = new Anthropic({
+    apiKey,
+    baseURL,
+  });
+
+  //   const client = new Anthropic();
+  const stream = client.messages.stream({
     model,
     max_tokens: 1024,
     messages: messages,
     system: systemPrompt,
   });
-
-  messages.push({ role: "assistant", content: msg.content });
-  return msg.content
-    .filter((block) => block.type === "text")
-    .map((block) => block.text)
-    .join("");
+  stream.on("finalMessage", (message) => {
+    messages.push({ role: "assistant", content: message.content });
+  });
+  return stream;
 }
 
 // ---------- Terminal presentation layer (only runs when executed directly) ----------
@@ -53,10 +66,6 @@ const DIM = "\x1b[90m";
 const RESET = "\x1b[0m";
 
 async function main() {
-  try {
-    process.loadEnvFile(".env.local");
-  } catch {}
-
   for (;;) {
     try {
       await runOnce();
@@ -89,9 +98,14 @@ async function runOnce() {
 
   output.write(`${DIM}  thinking...${RESET}\n`);
 
-  const reply = await sendMessage(userMsg);
-
-  output.write(`${GREEN}ai>${RESET} ${reply}\n`);
+  const stream = sendMessage(userMsg);
+  output.write(`${GREEN}ai>${RESET} `);
+  stream.on("text", (text) => output.write(text));
+  try {
+    await stream.done();
+  } finally {
+    output.write("\n");
+  }
 }
 
 const isMain = argv[1] && import.meta.url === pathToFileURL(argv[1]).href;
