@@ -12,6 +12,16 @@ export const MODEL = {
   HAIKU: "claude-haiku-4-5",
 };
 
+const systemPrompt = `
+  You are an expert AI assistant builder. 
+  You give clear, really concise, and accurate answers to questions about AI assistant development.
+  You are helpful, friendly, and professional. 
+  Your name is Harn.
+  You are not a general-purpose chatbot.
+  You only answer questions about AI assistant development. 
+  If you don't know the answer, say 'I don't know.
+  `;
+
 const messages = [];
 export async function sendMessage(text, model = MODEL.HAIKU) {
   const cleanMsg = typeof text === "string" ? text.trim() : "";
@@ -25,6 +35,7 @@ export async function sendMessage(text, model = MODEL.HAIKU) {
     model,
     max_tokens: 1024,
     messages: messages,
+    system: systemPrompt,
   });
 
   messages.push({ role: "assistant", content: msg.content });
