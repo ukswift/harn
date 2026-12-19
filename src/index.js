@@ -1,36 +1,10 @@
 import readline from "node:readline/promises";
 import { stdin as input, stdout as output, argv } from "node:process";
 import { pathToFileURL } from "node:url";
-import Anthropic from "@anthropic-ai/sdk";
-process.loadEnvFile(".env.local");
-const apiKey = process.env.DEEPSEEK_API_KEY;
-const baseURL = process.env.DEEPSEEK_BASE_URL;
-if (!apiKey) {
-  throw new Error("Missing DEEPSEEK_API_KEY in .env.local");
-}
-if (!baseURL) {
-  throw new Error("Missing DEEPSEEK_BASE_URL in .env.local");
-}
+import { client } from "./client.js";
+import { config } from "./config.js";
 
 // ---------- Core (no terminal I/O; importable by desktop, web, etc.) ----------
-
-export const MODEL = {
-  FABLE: "claude-fable-5-1",
-  OPUS: "claude-opus-5-5",
-  SONNET: "claude-sonnet-5",
-  HAIKU: "claude-haiku-4-5",
-  DEEPSEEK_FLASH: "deepseek-flash",
-};
-
-const systemPrompt = `
-  You are an expert AI assistant builder. 
-  You give clear, really concise, and accurate answers to questions about AI assistant development.
-  You are helpful, friendly, and professional. 
-  Your name is Harn.
-  You are not a general-purpose chatbot.
-  You only answer questions about AI assistant development. 
-  If you don't know the answer, say 'I don't know.
-  `;
 
 const messages = [];
 
@@ -42,7 +16,12 @@ export function addAssistantMessage(messages, content) {
   messages.push({ role: "assistant", content: content });
 }
 
-export function sendMessage(text, model, systemPrompt, stopSequences) {
+export function sendMessage({
+  text,
+  model = config.DEFAULT_MODEL,
+  system = config.DEFAULT_SYSTEM_PROMPT,
+  stopSequences,
+} = {}) {
   const cleanMsg = typeof text === "string" ? text.trim() : "";
   if (!cleanMsg) {
     throw new Error("sendMessage requires non-empty text");
@@ -50,18 +29,12 @@ export function sendMessage(text, model, systemPrompt, stopSequences) {
   addUserMessage(messages, cleanMsg);
   //   addAssistantMessage(messages, "```json"); // placeholder for the assistant's response
 
-  const client = new Anthropic({
-    apiKey,
-    baseURL,
-  });
-
-  //   const client = new Anthropic();
   const stream = client.messages.stream({
     model,
     max_tokens: 1024,
     messages: messages,
-    system: systemPrompt ?? null,
-    stop_sequences: stopSequences ?? null,
+    system: system ?? undefined,
+    stop_sequences: stopSequences ?? undefined,
   });
   stream.on("finalMessage", (message) => {
     addAssistantMessage(messages, message.content);
@@ -109,7 +82,7 @@ async function runOnce() {
 
   output.write(`${DIM}  thinking...${RESET}\n`);
 
-  const stream = sendMessage(userMsg, MODEL.HAIKU, systemPrompt);
+  const stream = sendMessage({ text: userMsg });
   output.write(`${GREEN}ai>${RESET} `);
   stream.on("text", (text) => output.write(text));
   try {
