@@ -33,12 +33,22 @@ const systemPrompt = `
   `;
 
 const messages = [];
-export function sendMessage(text, model = MODEL.DEEPSEEK_FLASH) {
+
+export function addUserMessage(messages, text) {
+  messages.push({ role: "user", content: text });
+}
+
+export function addAssistantMessage(messages, content) {
+  messages.push({ role: "assistant", content: content });
+}
+
+export function sendMessage(text, model, systemPrompt, stopSequences) {
   const cleanMsg = typeof text === "string" ? text.trim() : "";
   if (!cleanMsg) {
     throw new Error("sendMessage requires non-empty text");
   }
-  messages.push({ role: "user", content: cleanMsg });
+  addUserMessage(messages, cleanMsg);
+  //   addAssistantMessage(messages, "```json"); // placeholder for the assistant's response
 
   const client = new Anthropic({
     apiKey,
@@ -50,10 +60,11 @@ export function sendMessage(text, model = MODEL.DEEPSEEK_FLASH) {
     model,
     max_tokens: 1024,
     messages: messages,
-    system: systemPrompt,
+    system: systemPrompt ?? null,
+    stop_sequences: stopSequences ?? null,
   });
   stream.on("finalMessage", (message) => {
-    messages.push({ role: "assistant", content: message.content });
+    addAssistantMessage(messages, message.content);
   });
   return stream;
 }
@@ -98,7 +109,7 @@ async function runOnce() {
 
   output.write(`${DIM}  thinking...${RESET}\n`);
 
-  const stream = sendMessage(userMsg);
+  const stream = sendMessage(userMsg, MODEL.HAIKU, systemPrompt);
   output.write(`${GREEN}ai>${RESET} `);
   stream.on("text", (text) => output.write(text));
   try {
