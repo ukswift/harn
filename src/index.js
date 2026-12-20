@@ -1,8 +1,26 @@
 import { argv } from "node:process";
 import { pathToFileURL } from "node:url";
 import { sendMessage } from "./api.js";
-import { executeTool } from "./tools.js";
+import { connectMcpServers, discoverMcpTools } from "./mcp.js";
+import { loadBuiltinTools } from "./tools.js";
 import * as terminal from "./terminal-ui.js";
+
+async function discoverTools(mcpClients) {
+  const tools = [
+    ...loadBuiltinTools(),
+    ...(await discoverMcpTools(mcpClients)),
+  ];
+  const names = new Set();
+
+  for (const tool of tools) {
+    if (names.has(tool.name)) {
+      throw new Error(`Duplicate tool name: ${tool.name}`);
+    }
+    names.add(tool.name);
+  }
+
+  return tools;
+}
 
 function makeToolErrorResult(toolUseId, error) {
   return {
@@ -13,7 +31,17 @@ function makeToolErrorResult(toolUseId, error) {
   };
 }
 
-async function executeApprovedToolCalls(toolCalls) {
+function formatToolResult(result) {
+  const content = result.content.map((block) =>
+    block.type === "text" ? block.text : JSON.stringify(block),
+  );
+  if (result.structuredContent !== undefined) {
+    content.push(JSON.stringify(result.structuredContent));
+  }
+  return content.join("\n");
+}
+
+async function executeApprovedToolCalls(toolCalls, toolsByName) {
   const results = [];
 
   for (const toolCall of toolCalls) {
@@ -25,11 +53,15 @@ async function executeApprovedToolCalls(toolCalls) {
     }
 
     try {
-      const content = await executeTool(toolCall.name, toolCall.input);
+      const tool = toolsByName.get(toolCall.name);
+      if (!tool) throw new Error(`Unknown tool: ${toolCall.name}`);
+
+      const result = await tool.call(toolCall.input);
       results.push({
         type: "tool_result",
         tool_use_id: toolCall.id,
-        content,
+        content: formatToolResult(result),
+        ...(result.isError && { is_error: true }),
       });
     } catch (error) {
       results.push(makeToolErrorResult(toolCall.id, error));
@@ -39,10 +71,10 @@ async function executeApprovedToolCalls(toolCalls) {
   return results;
 }
 
-async function continueConversation(messages) {
+async function continueConversation(messages, tools) {
   while (true) {
     terminal.startAssistantProgress();
-    const stream = sendMessage({ messages });
+    const stream = sendMessage({ messages, tools: tools.providerTools });
     stream.on("text", terminal.updateAssistantProgress);
 
     const message = await stream.finalMessage();
@@ -58,12 +90,12 @@ async function continueConversation(messages) {
 
     if (toolCalls.length === 0) return;
 
-    const toolResults = await executeApprovedToolCalls(toolCalls);
+    const toolResults = await executeApprovedToolCalls(toolCalls, tools.byName);
     messages.push({ role: "user", content: toolResults });
   }
 }
 
-async function runTurn(messages) {
+async function runTurn(messages, tools) {
   const userMessage = await terminal.readUserMessage();
   if (!userMessage) return;
 
@@ -71,22 +103,38 @@ async function runTurn(messages) {
   terminal.showThinking();
 
   try {
-    await continueConversation(messages);
+    await continueConversation(messages, tools);
   } finally {
     terminal.clearAssistantProgress();
   }
 }
 
 async function main() {
-  const messages = [];
+  const mcpClients = await connectMcpServers();
+  try {
+    const discoveredTools = await discoverTools(mcpClients);
+    const tools = {
+      providerTools: discoveredTools.map(
+        ({ name, description, input_schema }) => ({
+          name,
+          description,
+          input_schema,
+        }),
+      ),
+      byName: new Map(discoveredTools.map((tool) => [tool.name, tool])),
+    };
+    const messages = [];
 
-  for (;;) {
-    try {
-      await runTurn(messages);
-    } catch (error) {
-      if (error?.name === "AbortError") return;
-      terminal.showError(error);
+    for (;;) {
+      try {
+        await runTurn(messages, tools);
+      } catch (error) {
+        if (error?.name === "AbortError") return;
+        terminal.showError(error);
+      }
     }
+  } finally {
+    await Promise.all([...mcpClients.values()].map((client) => client.close()));
   }
 }
 

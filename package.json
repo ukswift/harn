@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",
+    "@modelcontextprotocol/client": "^2.6.0",
     "marked": "^18.4.2",
     "marked-terminal": "^8.0.2"
   }

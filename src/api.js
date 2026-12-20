@@ -1,9 +1,9 @@
 import { client } from "./client.js";
 import { config } from "./config.js";
-import { writeCodeTool } from "./tools.js";
 
 export function sendMessage({
   messages,
+  tools = [],
   model = config.DEFAULT_MODEL,
   system = config.DEFAULT_SYSTEM_PROMPT,
   stopSequences,
@@ -16,7 +16,7 @@ export function sendMessage({
     model,
     max_tokens: 1024,
     messages,
-    tools: [writeCodeTool],
+    tools,
     ...(system && { system }),
     ...(stopSequences && { stop_sequences: stopSequences }),
   });

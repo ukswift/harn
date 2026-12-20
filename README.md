@@ -58,3 +58,16 @@ If a request fails while its response stream is active, progress updates may
 still appear after the error message. Stream cancellation and listener cleanup
 are deferred until final polishing to avoid adding complexity to the current
 flow.
+
+## MCP servers
+
+Copy `mcp.example.json` to `mcp.json` and add any server credentials there.
+`mcp.json` is ignored by Git; do not commit credentials. The `${PROJECT_ROOT}`
+argument placeholder is replaced with the project directory.
+
+Harn loads stdio servers from `mcp.json`, discovers their tools at startup, and
+offers those tools to the AI provider. It asks for approval before each tool
+call and sends the result back to the conversation. The included filesystem
+server is restricted to this project directory. Harn's built-in `write_code`
+tool uses the same schema and call format as discovered MCP tools, so it follows
+the same approval and execution flow.
