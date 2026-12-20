@@ -3,7 +3,6 @@ import { clearLine, cursorTo } from "node:readline";
 import { stdin as input, stdout as output } from "node:process";
 import { Marked } from "marked";
 import { markedTerminal } from "marked-terminal";
-import { config } from "./config.js";
 
 const markdownParser = new Marked(markedTerminal({ showSectionPrefix: false }));
 
@@ -46,10 +45,6 @@ function writeAssistantProgress() {
 
 function formatDimLine(text) {
   return `${colorize(text, "dim")}\n`;
-}
-
-export function notify() {
-  if (config.TERMINAL_BELL && output.isTTY) output.write("\u0007");
 }
 
 function sanitizeTerminalText(value) {
@@ -118,7 +113,6 @@ export async function askUser(question, options = []) {
   }
   output.write(`${lines.join("\n")}\n`);
 
-  notify();
   const prompt =
     options.length > 0 ? "Your answer (number or text): " : "Your answer: ";
   const answer = (await askWithInterrupt(prompt)).trim();
@@ -140,7 +134,6 @@ export function showToolCall(toolCall) {
 
 export async function requestToolApproval(toolCall) {
   showToolCall(toolCall);
-  notify();
 
   try {
     const answer = (

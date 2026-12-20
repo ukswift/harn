@@ -1,4 +1,5 @@
 import * as terminal from "./terminal-ui.js";
+import { notify } from "./notifications.js";
 
 export function loadBuiltinTools() {
   return [
@@ -43,6 +44,7 @@ export function loadBuiltinTools() {
           );
         }
 
+        notify("Harn is waiting for your answer.");
         const answer = await terminal.askUser(question, options);
         return { content: [{ type: "text", text: answer }] };
       },

@@ -3,6 +3,7 @@ import { pathToFileURL } from "node:url";
 import { sendMessage } from "./api.js";
 import { config } from "./config.js";
 import { connectMcpServers, discoverMcpTools } from "./mcp.js";
+import { notify } from "./notifications.js";
 import {
   loadToolPermissions,
   saveToolPermissions,
@@ -118,6 +119,7 @@ async function executeApprovedToolCalls(toolCalls, toolsByName, permissions) {
       terminal.showToolCall(toolCall);
     }
     if (requiresApproval && !permissions.has(tool.name)) {
+      notify("Harn is waiting for tool approval.");
       const decision = await terminal.requestToolApproval(toolCall);
       if (decision === "deny") {
         results.push(
@@ -180,7 +182,7 @@ async function continueConversation(
 
     terminal.showTokenUsage(contextUsage.tokens, config.MAX_CONTEXT_TOKENS);
     if (toolCalls.length === 0) {
-      terminal.notify();
+      notify("Assistant response complete.");
       return;
     }
 

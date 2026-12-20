@@ -6,8 +6,10 @@ const {
   DEEPSEEK_BASE_URL,
   DEFAULT_SYSTEM_PROMPT,
   MAX_CONTEXT_TOKENS: maxContextTokensValue,
-  TERMINAL_BELL: terminalBellValue = "true",
 } = process.env;
+const notificationModeValue = (process.env.NOTIFICATION_MODE ?? "desktop")
+  .trim()
+  .toLowerCase();
 
 const maxContextTokens = Number(maxContextTokensValue);
 if (
@@ -19,9 +21,10 @@ if (
   );
 }
 
-const terminalBell = terminalBellValue.trim().toLowerCase();
-if (terminalBell !== "true" && terminalBell !== "false") {
-  throw new Error('TERMINAL_BELL must be "true" or "false" in .env.local');
+if (!["bell", "desktop", "off"].includes(notificationModeValue)) {
+  throw new Error(
+    'NOTIFICATION_MODE must be "bell", "desktop", or "off" in .env.local',
+  );
 }
 
 export const MODEL = {
@@ -58,5 +61,5 @@ export const config = {
   DEFAULT_MODEL: AI_MODEL || spec.model,
   DEFAULT_SYSTEM_PROMPT: DEFAULT_SYSTEM_PROMPT || null,
   MAX_CONTEXT_TOKENS: maxContextTokens,
-  TERMINAL_BELL: terminalBell === "true",
+  NOTIFICATION_MODE: notificationModeValue,
 };

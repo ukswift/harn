@@ -11,7 +11,8 @@ conversations, and take action using connected tools.
 - The built-in `ask_user` tool for clarifying questions and choices.
 - Per-tool approval, remembered permissions, and revocation.
 - Current context token usage displayed against the configured model limit.
-- Terminal bell when a turn completes or Harn waits for user input.
+- Terminal-bell and desktop notifications when a turn completes or Harn waits
+  for user input or tool approval.
 
 ## Requirements
 
@@ -23,9 +24,12 @@ conversations, and take action using connected tools.
 Create `.env.local` in the project root.
 Set `MAX_CONTEXT_TOKENS` to the context window limit for the configured model.
 For example, the DeepSeek Flash endpoint reported a limit of `1048576`.
-Terminal bell notifications are enabled by default; set
-`TERMINAL_BELL=false` to disable them. VS Code's integrated terminal also needs
+Set `NOTIFICATION_MODE` to `bell`, `desktop`, or `off`. The default is
+`desktop`. VS Code's integrated terminal also needs
 `terminal.integrated.enableBell` enabled in settings for the bell to be visible.
+Desktop notifications use the operating system's notification service. On Linux,
+`notify-send` (provided by libnotify) must be installed.
+On macOS, notifications use AppleScript and play the default alert sound.
 After each completed assistant turn, Harn displays the latest context size as
 `used / maximum`. It combines prompt and response tokens and is not cumulative
 billing usage.
@@ -100,7 +104,8 @@ the user's answer to the conversation. It does not require separate approval.
 - [ ] Ignore terminal input while a provider response is pending or streaming.
 - [ ] Add mid-turn steering so users can guide the assistant during a response
   or tool sequence.
-- [x] Add terminal-bell notifications for important assistant events.
+- [x] Add configurable terminal-bell and desktop notifications for important
+  assistant events.
 - [x] Display the current context token count as `used / maximum`.
 - [x] Persist tool approvals per tool in an ignored local file, with a way to
   revoke them.
