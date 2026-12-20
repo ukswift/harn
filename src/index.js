@@ -31,14 +31,38 @@ function makeToolErrorResult(toolUseId, error) {
   };
 }
 
-function formatToolResult(result) {
-  const content = result.content.map((block) =>
-    block.type === "text" ? block.text : JSON.stringify(block),
-  );
+export function formatToolResult(result) {
+  const content = result.content.map((block) => {
+    if (block.type === "text") {
+      return { type: "text", text: block.text };
+    }
+    if (block.type === "image") {
+      if (
+        typeof block.data !== "string" ||
+        typeof block.mimeType !== "string"
+      ) {
+        throw new Error("MCP image result is missing data or mimeType");
+      }
+      return {
+        type: "image",
+        source: {
+          type: "base64",
+          media_type: block.mimeType,
+          data: block.data,
+        },
+      };
+    }
+    return { type: "text", text: JSON.stringify(block) };
+  });
   if (result.structuredContent !== undefined) {
-    content.push(JSON.stringify(result.structuredContent));
+    content.push({
+      type: "text",
+      text: JSON.stringify(result.structuredContent),
+    });
   }
-  return content.join("\n");
+
+  if (content.some((block) => block.type === "image")) return content;
+  return content.map((block) => block.text).join("\n");
 }
 
 async function executeApprovedToolCalls(toolCalls, toolsByName) {
