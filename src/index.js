@@ -51,6 +51,11 @@ async function continueConversation(messages) {
     const toolCalls = message.content.filter(
       (block) => block.type === "tool_use",
     );
+    const hasText = terminal.showAssistantResponse(message.content);
+    if (!hasText && toolCalls.length === 0) {
+      throw new Error("The provider returned an empty response.");
+    }
+
     if (toolCalls.length === 0) return;
 
     const toolResults = await executeApprovedToolCalls(toolCalls);

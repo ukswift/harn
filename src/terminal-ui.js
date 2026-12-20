@@ -1,5 +1,11 @@
 import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
+import { Marked } from "marked";
+import { markedTerminal } from "marked-terminal";
+
+const markdownParser = new Marked(
+  markedTerminal({ showSectionPrefix: false }),
+);
 
 const ANSI = {
   cyan: "\x1b[1;36m",
@@ -10,6 +16,7 @@ const ANSI = {
 
 const CONTROL_CHARS_RE =
   /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g;
+let assistantCharactersReceived = 0;
 
 function colorize(text, color) {
   return `${ANSI[color]}${text}${ANSI.reset}`;
@@ -23,6 +30,16 @@ function formatAssistantLabel() {
   return `${colorize("ai>", "green")} `;
 }
 
+function clearCurrentLine() {
+  output.write("\r\x1b[2K");
+}
+
+function writeAssistantProgress() {
+  const count = assistantCharactersReceived.toLocaleString();
+  clearCurrentLine();
+  output.write(`${formatAssistantLabel()}${count} chars received`);
+}
+
 function formatDimLine(text) {
   return `${colorize(text, "dim")}\n`;
 }
@@ -32,6 +49,14 @@ function sanitizeTerminalText(value) {
     const hex = char.codePointAt(0).toString(16).padStart(4, "0");
     return `\\u${hex}`;
   });
+}
+
+function renderMarkdown(markdown) {
+  const rendered = markdownParser.parse(sanitizeTerminalText(markdown));
+  if (typeof rendered !== "string") {
+    throw new Error("Markdown renderer returned an unexpected result");
+  }
+  return rendered.replace(/\n+$/, "");
 }
 
 function formatToolPreview(toolCall) {
@@ -90,11 +115,26 @@ export function showThinking() {
 }
 
 export function showAssistantLabel() {
-  output.write(formatAssistantLabel());
+  assistantCharactersReceived = 0;
+  writeAssistantProgress();
 }
 
 export function showAssistantText(text) {
-  output.write(text);
+  assistantCharactersReceived += text.length;
+  writeAssistantProgress();
+}
+
+export function showAssistantResponse(content) {
+  const markdown = content
+    .filter((block) => block.type === "text")
+    .map((block) => block.text)
+    .join("");
+
+  clearCurrentLine();
+  if (!markdown.trim()) return false;
+
+  output.write(`${formatAssistantLabel()}${renderMarkdown(markdown)}\n`);
+  return true;
 }
 
 export function showError(error) {
@@ -103,5 +143,6 @@ export function showError(error) {
 }
 
 export function finishAssistantResponse() {
+  clearCurrentLine();
   output.write("\n");
 }
