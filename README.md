@@ -11,6 +11,7 @@ conversations, and take action using connected tools.
 - The built-in `ask_user` tool for clarifying questions and choices.
 - Per-tool approval, remembered permissions, and revocation.
 - Current context token usage displayed against the configured model limit.
+- Terminal bell when a turn completes or Harn waits for user input.
 
 ## Requirements
 
@@ -22,6 +23,9 @@ conversations, and take action using connected tools.
 Create `.env.local` in the project root.
 Set `MAX_CONTEXT_TOKENS` to the context window limit for the configured model.
 For example, the DeepSeek Flash endpoint reported a limit of `1048576`.
+Terminal bell notifications are enabled by default; set
+`TERMINAL_BELL=false` to disable them. VS Code's integrated terminal also needs
+`terminal.integrated.enableBell` enabled in settings for the bell to be visible.
 After each completed assistant turn, Harn displays the latest context size as
 `used / maximum`. It combines prompt and response tokens and is not cumulative
 billing usage.
@@ -63,8 +67,9 @@ npm start
 Run Harn in an interactive terminal. Its live character counter and prompts use
 terminal cursor-control sequences. Piped or redirected output is not supported;
 ANSI color and cursor-control sequences may appear literally, and prompts may
-not behave as expected. Press Up at a user prompt to recall a previous
-message.
+not behave as expected. Harn rings the terminal bell when a turn completes or
+it waits for an answer or approval; audible behavior depends on terminal
+settings. Press Up at a user prompt to recall a previous message.
 
 If a request fails while its response stream is active, progress updates may
 still appear after the error message. Stream cancellation and listener cleanup
@@ -93,6 +98,9 @@ the user's answer to the conversation. It does not require separate approval.
 ## Planned work
 
 - [ ] Ignore terminal input while a provider response is pending or streaming.
+- [ ] Add mid-turn steering so users can guide the assistant during a response
+  or tool sequence.
+- [x] Add terminal-bell notifications for important assistant events.
 - [x] Display the current context token count as `used / maximum`.
 - [x] Persist tool approvals per tool in an ignored local file, with a way to
   revoke them.

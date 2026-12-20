@@ -6,6 +6,7 @@ const {
   DEEPSEEK_BASE_URL,
   DEFAULT_SYSTEM_PROMPT,
   MAX_CONTEXT_TOKENS: maxContextTokensValue,
+  TERMINAL_BELL: terminalBellValue = "true",
 } = process.env;
 
 const maxContextTokens = Number(maxContextTokensValue);
@@ -16,6 +17,11 @@ if (
   throw new Error(
     "MAX_CONTEXT_TOKENS must be a positive integer in .env.local",
   );
+}
+
+const terminalBell = terminalBellValue.trim().toLowerCase();
+if (terminalBell !== "true" && terminalBell !== "false") {
+  throw new Error('TERMINAL_BELL must be "true" or "false" in .env.local');
 }
 
 export const MODEL = {
@@ -52,4 +58,5 @@ export const config = {
   DEFAULT_MODEL: AI_MODEL || spec.model,
   DEFAULT_SYSTEM_PROMPT: DEFAULT_SYSTEM_PROMPT || null,
   MAX_CONTEXT_TOKENS: maxContextTokens,
+  TERMINAL_BELL: terminalBell === "true",
 };

@@ -179,7 +179,10 @@ async function continueConversation(
     }
 
     terminal.showTokenUsage(contextUsage.tokens, config.MAX_CONTEXT_TOKENS);
-    if (toolCalls.length === 0) return;
+    if (toolCalls.length === 0) {
+      terminal.notify();
+      return;
+    }
 
     const toolResults = await executeApprovedToolCalls(
       toolCalls,
