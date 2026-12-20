@@ -100,6 +100,34 @@ export async function readUserMessage() {
   ).trim();
 }
 
+export async function askUser(question, options = []) {
+  const lines = [
+    `\n${formatAssistantLabel()}asks: ${sanitizeTerminalText(question)}`,
+  ];
+  if (options.length > 0) {
+    lines.push(
+      ...options.map(
+        (option, index) => `  ${index + 1}. ${sanitizeTerminalText(option)}`,
+      ),
+    );
+  }
+  output.write(`${lines.join("\n")}\n`);
+
+  const prompt =
+    options.length > 0 ? "Your answer (number or text): " : "Your answer: ";
+  const answer = (await askWithInterrupt(prompt)).trim();
+  const selectedOption = Number(answer) - 1;
+  if (
+    options.length > 0 &&
+    /^\d+$/.test(answer) &&
+    selectedOption >= 0 &&
+    selectedOption < options.length
+  ) {
+    return options[selectedOption];
+  }
+  return answer;
+}
+
 export async function requestToolApproval(toolCall) {
   output.write(formatToolPreview(toolCall));
 

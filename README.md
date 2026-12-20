@@ -4,8 +4,9 @@ Harn is a small, multi-turn AI chat CLI. It streams responses from Anthropic or
 DeepSeek, shows a character counter while a reply is arriving, then renders the
 completed response as terminal-friendly Markdown.
 
-The assistant can also request the `write_code` tool. Harn asks for approval
-before writing a file, and the tool only accepts paths inside the project.
+The assistant can ask clarifying questions with `ask_user`, including optional
+choices. File operations and other external capabilities are provided by
+configured MCP servers.
 
 ## Requirements
 
@@ -68,6 +69,7 @@ argument placeholder is replaced with the project directory.
 Harn loads stdio servers from `mcp.json`, discovers their tools at startup, and
 offers those tools to the AI provider. It asks for approval before each tool
 call and sends the result back to the conversation. The included filesystem
-server is restricted to this project directory. Harn's built-in `write_code`
-tool uses the same schema and call format as discovered MCP tools, so it follows
-the same approval and execution flow.
+server is restricted to this project directory.
+
+The built-in `ask_user` tool displays its question in the terminal and returns
+the user's answer to the conversation. It does not require separate approval.

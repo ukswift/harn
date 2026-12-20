@@ -45,7 +45,18 @@ async function executeApprovedToolCalls(toolCalls, toolsByName) {
   const results = [];
 
   for (const toolCall of toolCalls) {
-    if (!(await terminal.requestToolApproval(toolCall))) {
+    const tool = toolsByName.get(toolCall.name);
+    if (!tool) {
+      results.push(
+        makeToolErrorResult(toolCall.id, `Unknown tool: ${toolCall.name}`),
+      );
+      continue;
+    }
+
+    if (
+      tool.requiresApproval !== false &&
+      !(await terminal.requestToolApproval(toolCall))
+    ) {
       results.push(
         makeToolErrorResult(toolCall.id, "User denied this tool call."),
       );
@@ -53,9 +64,6 @@ async function executeApprovedToolCalls(toolCalls, toolsByName) {
     }
 
     try {
-      const tool = toolsByName.get(toolCall.name);
-      if (!tool) throw new Error(`Unknown tool: ${toolCall.name}`);
-
       const result = await tool.call(toolCall.input);
       results.push({
         type: "tool_result",
@@ -64,6 +72,7 @@ async function executeApprovedToolCalls(toolCalls, toolsByName) {
         ...(result.isError && { is_error: true }),
       });
     } catch (error) {
+      if (error?.name === "AbortError") throw error;
       results.push(makeToolErrorResult(toolCall.id, error));
     }
   }
