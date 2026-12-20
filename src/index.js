@@ -1,6 +1,7 @@
 import { argv } from "node:process";
 import { pathToFileURL } from "node:url";
 import { sendMessage } from "./api.js";
+import { config } from "./config.js";
 import { connectMcpServers, discoverMcpTools } from "./mcp.js";
 import { loadBuiltinTools } from "./tools.js";
 import * as terminal from "./terminal-ui.js";
@@ -65,6 +66,37 @@ export function formatToolResult(result) {
   return content.map((block) => block.text).join("\n");
 }
 
+export function getContextTokenCount(usage) {
+  if (
+    !usage ||
+    !Number.isSafeInteger(usage.input_tokens) ||
+    usage.input_tokens < 0 ||
+    !Number.isSafeInteger(usage.output_tokens) ||
+    usage.output_tokens < 0
+  ) {
+    return null;
+  }
+
+  const cachedInputTokens = [
+    usage.cache_read_input_tokens ?? 0,
+    usage.cache_creation_input_tokens ?? 0,
+  ];
+  if (
+    cachedInputTokens.some(
+      (tokens) => !Number.isSafeInteger(tokens) || tokens < 0,
+    )
+  ) {
+    return null;
+  }
+
+  const total =
+    usage.input_tokens +
+    cachedInputTokens[0] +
+    cachedInputTokens[1] +
+    usage.output_tokens;
+  return Number.isSafeInteger(total) ? total : null;
+}
+
 async function executeApprovedToolCalls(toolCalls, toolsByName) {
   const results = [];
 
@@ -104,13 +136,14 @@ async function executeApprovedToolCalls(toolCalls, toolsByName) {
   return results;
 }
 
-async function continueConversation(messages, tools) {
+async function continueConversation(messages, tools, contextUsage) {
   while (true) {
     terminal.startAssistantProgress();
     const stream = sendMessage({ messages, tools: tools.providerTools });
     stream.on("text", terminal.updateAssistantProgress);
 
     const message = await stream.finalMessage();
+    contextUsage.tokens = getContextTokenCount(message.usage);
     messages.push({ role: "assistant", content: message.content });
 
     const toolCalls = message.content.filter(
@@ -121,6 +154,7 @@ async function continueConversation(messages, tools) {
       throw new Error("The provider returned an empty response.");
     }
 
+    terminal.showTokenUsage(contextUsage.tokens, config.MAX_CONTEXT_TOKENS);
     if (toolCalls.length === 0) return;
 
     const toolResults = await executeApprovedToolCalls(toolCalls, tools.byName);
@@ -128,7 +162,7 @@ async function continueConversation(messages, tools) {
   }
 }
 
-async function runTurn(messages, tools) {
+async function runTurn(messages, tools, contextUsage) {
   const userMessage = await terminal.readUserMessage();
   if (!userMessage) return;
 
@@ -136,7 +170,7 @@ async function runTurn(messages, tools) {
   terminal.showThinking();
 
   try {
-    await continueConversation(messages, tools);
+    await continueConversation(messages, tools, contextUsage);
   } finally {
     terminal.clearAssistantProgress();
   }
@@ -157,10 +191,11 @@ async function main() {
       byName: new Map(discoveredTools.map((tool) => [tool.name, tool])),
     };
     const messages = [];
+    const contextUsage = { tokens: null };
 
     for (;;) {
       try {
-        await runTurn(messages, tools);
+        await runTurn(messages, tools, contextUsage);
       } catch (error) {
         if (error?.name === "AbortError") return;
         terminal.showError(error);

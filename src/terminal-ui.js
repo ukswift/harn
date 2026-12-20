@@ -144,6 +144,15 @@ export function showThinking() {
   output.write(formatDimLine("  thinking..."));
 }
 
+export function showTokenUsage(tokensUsed, maxTokens) {
+  const used = Number.isSafeInteger(tokensUsed)
+    ? tokensUsed.toLocaleString()
+    : "unavailable";
+  output.write(
+    formatDimLine(`  context tokens: ${used} / ${maxTokens.toLocaleString()}`),
+  );
+}
+
 export function startAssistantProgress() {
   assistantCharactersReceived = 0;
   writeAssistantProgress();

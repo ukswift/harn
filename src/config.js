@@ -5,7 +5,18 @@ const {
   AI_MODEL,
   DEEPSEEK_BASE_URL,
   DEFAULT_SYSTEM_PROMPT,
+  MAX_CONTEXT_TOKENS: maxContextTokensValue,
 } = process.env;
+
+const maxContextTokens = Number(maxContextTokensValue);
+if (
+  !/^[1-9]\d*$/.test(maxContextTokensValue ?? "") ||
+  !Number.isSafeInteger(maxContextTokens)
+) {
+  throw new Error(
+    "MAX_CONTEXT_TOKENS must be a positive integer in .env.local",
+  );
+}
 
 export const MODEL = {
   FABLE: "claude-fable-5-1",
@@ -40,4 +51,5 @@ export const config = {
   PROVIDER_CONFIG: { apiKey, baseURL: spec.baseURL },
   DEFAULT_MODEL: AI_MODEL || spec.model,
   DEFAULT_SYSTEM_PROMPT: DEFAULT_SYSTEM_PROMPT || null,
+  MAX_CONTEXT_TOKENS: maxContextTokens,
 };

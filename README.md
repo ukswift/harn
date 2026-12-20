@@ -16,12 +16,18 @@ configured MCP servers.
 ## Configure
 
 Create `.env.local` in the project root.
+Set `MAX_CONTEXT_TOKENS` to the context window limit for the configured model.
+For example, the DeepSeek Flash endpoint reported a limit of `1048576`.
+After each completed assistant turn, Harn displays the latest context size as
+`used / maximum`. It combines prompt and response tokens and is not cumulative
+billing usage.
 
 For DeepSeek:
 
 ```env
 AI_PROVIDER=deepseek
 DEEPSEEK_API_KEY=your-api-key
+MAX_CONTEXT_TOKENS=1048576
 # AI_MODEL=deepseek-flash
 # DEEPSEEK_BASE_URL=https://api.deepseek.com/anthropic
 # DEFAULT_SYSTEM_PROMPT=Optional instructions for the assistant
@@ -32,6 +38,7 @@ For Anthropic:
 ```env
 AI_PROVIDER=anthropic
 ANTHROPIC_API_KEY=your-api-key
+MAX_CONTEXT_TOKENS=your-model-context-limit
 # AI_MODEL=claude-haiku-4-5
 # DEFAULT_SYSTEM_PROMPT=Optional instructions for the assistant
 ```
@@ -73,3 +80,12 @@ server is restricted to this project directory.
 
 The built-in `ask_user` tool displays its question in the terminal and returns
 the user's answer to the conversation. It does not require separate approval.
+
+## Planned work
+
+- [ ] Ignore terminal input while a provider response is pending or streaming.
+- [x] Display the current context token count as `used / maximum`.
+- [ ] Persist tool approvals per tool in an ignored local file, with a way to
+  revoke them.
+- [ ] Add stream cancellation and listener cleanup during final polishing.
+- [ ] Allow configuration and secrets to come from a vault in addition to `.env.local`.
