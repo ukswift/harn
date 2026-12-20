@@ -1,61 +1,30 @@
-import readline from "node:readline/promises";
-import { clearLine, cursorTo } from "node:readline";
-import { stdin as input, stdout as output } from "node:process";
+import { clearLine, createInterface, cursorTo } from "node:readline";
+import { exit, stdin, stdout } from "node:process";
 import { Marked } from "marked";
 import { markedTerminal } from "marked-terminal";
 
 const markdownParser = new Marked(markedTerminal({ showSectionPrefix: false }));
-
 const ANSI = {
   cyan: "\x1b[1;36m",
   green: "\x1b[1;32m",
   dim: "\x1b[90m",
   reset: "\x1b[0m",
 };
-
 const CONTROL_CHARS_RE =
   /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g;
-let assistantCharactersReceived = 0;
-let assistantProgressVisible = false;
-let userMessageHistory = [];
 
 function colorize(text, color) {
   return `${ANSI[color]}${text}${ANSI.reset}`;
 }
 
-function formatUserPrompt() {
-  return `\n${colorize("you>", "cyan")} `;
-}
-
-function formatAssistantLabel() {
-  return `${colorize("ai>", "green")} `;
-}
-
-function clearCurrentLine() {
-  cursorTo(output, 0);
-  clearLine(output, 0);
-}
-
-function writeAssistantProgress() {
-  const count = assistantCharactersReceived.toLocaleString();
-  clearCurrentLine();
-  output.write(`${formatAssistantLabel()}${count} chars received`);
-  assistantProgressVisible = true;
-}
-
-function formatDimLine(text) {
-  return `${colorize(text, "dim")}\n`;
-}
-
-function sanitizeTerminalText(value) {
-  return String(value).replace(CONTROL_CHARS_RE, (char) => {
-    const hex = char.codePointAt(0).toString(16).padStart(4, "0");
-    return `\\u${hex}`;
+function sanitize(text) {
+  return String(text).replace(CONTROL_CHARS_RE, (char) => {
+    return `\\u${char.codePointAt(0).toString(16).padStart(4, "0")}`;
   });
 }
 
 function renderMarkdown(markdown) {
-  const rendered = markdownParser.parse(sanitizeTerminalText(markdown));
+  const rendered = markdownParser.parse(sanitize(markdown));
   if (typeof rendered !== "string") {
     throw new Error("Markdown renderer returned an unexpected result");
   }
@@ -63,157 +32,320 @@ function renderMarkdown(markdown) {
 }
 
 function formatToolPreview(toolCall) {
-  const toolInput = toolCall.input ?? {};
-  const toolName = sanitizeTerminalText(toolCall.name);
-  const heading = colorize(`Tool call: ${toolName}`, "dim");
-  const lines = [`\n${heading}`];
+  const input = toolCall.input ?? {};
+  const lines = [
+    `\n${colorize(`Tool call: ${sanitize(toolCall.name)}`, "dim")}`,
+  ];
 
-  if (typeof toolInput.path === "string") {
-    lines.push(`Path: ${sanitizeTerminalText(toolInput.path)}`);
+  if (typeof input.path === "string") lines.push(`Path: ${sanitize(input.path)}`);
+  if (typeof input.content === "string") {
+    lines.push("", sanitize(input.content));
+  } else if (Object.keys(input).length > 0) {
+    lines.push("", sanitize(JSON.stringify(input, null, 2)));
   }
-  if (typeof toolInput.content === "string") {
-    lines.push("", sanitizeTerminalText(toolInput.content));
-  } else if (Object.keys(toolInput).length > 0) {
-    lines.push("", sanitizeTerminalText(JSON.stringify(toolInput, null, 2)));
-  }
-
   return `${lines.join("\n")}\n`;
 }
 
-async function askWithInterrupt(promptText, history = []) {
-  const rl = readline.createInterface({ input, output, history });
-  const controller = new AbortController();
-  const onSigint = () => controller.abort();
+function abortError() {
+  const error = new Error("Input interrupted");
+  error.name = "AbortError";
+  return error;
+}
 
-  rl.on("SIGINT", onSigint);
-  try {
-    return await rl.question(promptText, { signal: controller.signal });
-  } finally {
-    rl.removeListener("SIGINT", onSigint);
-    rl.close();
+export function createTerminalUI({ input, output }) {
+  const interactive = Boolean(input.isTTY && output.isTTY);
+  const history = [];
+  const steering = [];
+  const pendingMessages = [];
+  let rl;
+  let mode = "idle";
+  let promptText;
+  let promptVisible = false;
+  let idleWaiter;
+  let modalWaiter;
+  let inputEnded = false;
+  let closing = false;
+
+  function currentPrompt() {
+    if (promptText) return promptText;
+    return mode === "assistant"
+      ? `${colorize("steer>", "cyan")} `
+      : `${colorize("you>", "cyan")} `;
   }
-}
 
-export async function readUserMessage() {
-  return (
-    await askWithInterrupt(formatUserPrompt(), userMessageHistory)
-  ).trim();
-}
+  function redrawPrompt() {
+    if (!rl || rl.closed) return;
+    rl.setPrompt(currentPrompt());
+    if (interactive) rl.prompt(true);
+    else rl.prompt();
+    promptVisible = true;
+  }
 
-export async function askUser(question, options = []) {
-  const lines = [
-    `\n${formatAssistantLabel()}asks: ${sanitizeTerminalText(question)}`,
-  ];
-  if (options.length > 0) {
-    lines.push(
-      ...options.map(
-        (option, index) => `  ${index + 1}. ${sanitizeTerminalText(option)}`,
-      ),
+  function writeAbovePrompt(text) {
+    const rendered = text.endsWith("\n") ? text : `${text}\n`;
+    if (!rl || rl.closed || !promptVisible) {
+      output.write(rendered);
+      return;
+    }
+
+    if (interactive) {
+      cursorTo(output, 0);
+      clearLine(output, 0);
+      rl.prevRows = 0;
+      output.write(`${rendered}\n`);
+    } else {
+      output.write(`\n${rendered}`);
+    }
+    redrawPrompt();
+  }
+
+  function ensureReadline() {
+    if (inputEnded) throw abortError();
+    if (rl && !rl.closed) return;
+
+    rl = createInterface({ input, output, history, terminal: interactive });
+    rl.on("line", handleLine);
+    rl.on("SIGINT", handleSigint);
+    rl.on("close", handleClose);
+  }
+
+  function handleLine(line) {
+    promptVisible = false;
+    if (modalWaiter) {
+      const waiter = modalWaiter;
+      modalWaiter = undefined;
+      if (rl.history?.[0] === line) rl.history.shift();
+      finishModal(waiter);
+      waiter.resolve(line);
+      redrawPrompt();
+      return;
+    }
+
+    if (mode === "assistant") {
+      if (line.trim()) steering.push(line.trim());
+      redrawPrompt();
+      return;
+    }
+
+    if (idleWaiter) {
+      const waiter = idleWaiter;
+      idleWaiter = undefined;
+      waiter.resolve(line);
+      return;
+    }
+
+    pendingMessages.push(line.trim());
+    redrawPrompt();
+  }
+
+  function handleSigint() {
+    const isModal = Boolean(modalWaiter);
+    const waiter = modalWaiter ?? idleWaiter;
+    if (waiter) {
+      modalWaiter = undefined;
+      idleWaiter = undefined;
+      if (isModal) finishModal(waiter);
+      waiter.reject(abortError());
+      redrawPrompt();
+      return;
+    }
+    exit(130);
+  }
+
+  function handleClose() {
+    if (closing) return;
+    inputEnded = true;
+    const error = abortError();
+    idleWaiter?.reject(error);
+    modalWaiter?.reject(error);
+    idleWaiter = undefined;
+    modalWaiter = undefined;
+  }
+
+  function finishModal(waiter) {
+    mode = waiter.mode;
+    promptText = waiter.prompt;
+    rl.line = waiter.line;
+    rl.cursor = waiter.cursor;
+  }
+
+  function askWithInterrupt(text, nextMode) {
+    ensureReadline();
+    if (modalWaiter) throw new Error("A terminal question is already active");
+
+    const waiter = {
+      mode,
+      prompt: promptText,
+      line: rl.line,
+      cursor: rl.cursor,
+    };
+    mode = nextMode;
+    promptText = text;
+    rl.line = "";
+    rl.cursor = 0;
+
+    return new Promise((resolve, reject) => {
+      modalWaiter = { ...waiter, resolve, reject };
+      redrawPrompt();
+    });
+  }
+
+  async function readUserMessage() {
+    if (steering.length) return steering.splice(0).join("\n");
+    if (pendingMessages.length) return pendingMessages.shift();
+
+    ensureReadline();
+    if (idleWaiter) throw new Error("A user message is already being read");
+    mode = "idle";
+    return new Promise((resolve, reject) => {
+      idleWaiter = { resolve, reject };
+      redrawPrompt();
+    });
+  }
+
+  async function askUser(question, options = []) {
+    const lines = [`\n${colorize("ai>", "green")} asks: ${sanitize(question)}`];
+    if (options.length) {
+      lines.push(...options.map((option, i) => `  ${i + 1}. ${sanitize(option)}`));
+    }
+    writeAbovePrompt(`${lines.join("\n")}\n`);
+
+    const prompt = options.length
+      ? "Your answer (number or text): "
+      : "Your answer: ";
+    const answer = (await askWithInterrupt(prompt, "ask_user")).trim();
+    const selected = Number(answer) - 1;
+    return /^\d+$/.test(answer) && selected >= 0 && selected < options.length
+      ? options[selected]
+      : answer;
+  }
+
+  async function requestToolApproval(toolCall) {
+    showToolCall(toolCall);
+    try {
+      const answer = (
+        await askWithInterrupt(
+          "Approve this call? [y] once / [a] always / [N] no ",
+          "approval",
+        )
+      )
+        .trim()
+        .toLowerCase();
+      if (answer === "y") return "once";
+      if (answer === "a") return "always";
+      return "deny";
+    } catch (error) {
+      if (error?.name === "AbortError") return "deny";
+      throw error;
+    }
+  }
+
+  function showToolCall(toolCall) {
+    writeAbovePrompt(formatToolPreview(toolCall));
+  }
+
+  function showToolPermissions(toolNames) {
+    const names = [...toolNames].sort();
+    const lines = names.length
+      ? ["Remembered tool permissions:", ...names.map((name) => `  ${name}`)]
+      : ["No remembered tool permissions."];
+    writeAbovePrompt(`${lines.map((line) => colorize(sanitize(line), "dim")).join("\n")}\n`);
+  }
+
+  function showToolPermissionMessage(message) {
+    writeAbovePrompt(`${colorize(sanitize(message), "dim")}\n`);
+  }
+
+  function showThinking() {
+    writeAbovePrompt(`${colorize("  thinking...", "dim")}\n`);
+  }
+
+  function showTokenUsage(tokensUsed, maxTokens) {
+    const used = Number.isSafeInteger(tokensUsed)
+      ? tokensUsed.toLocaleString()
+      : "unavailable";
+    writeAbovePrompt(
+      `${colorize(`  context tokens: ${used} / ${maxTokens.toLocaleString()}`, "dim")}\n`,
     );
   }
-  output.write(`${lines.join("\n")}\n`);
 
-  const prompt =
-    options.length > 0 ? "Your answer (number or text): " : "Your answer: ";
-  const answer = (await askWithInterrupt(prompt)).trim();
-  const selectedOption = Number(answer) - 1;
-  if (
-    options.length > 0 &&
-    /^\d+$/.test(answer) &&
-    selectedOption >= 0 &&
-    selectedOption < options.length
-  ) {
-    return options[selectedOption];
+  function startAssistantProgress() {
+    ensureReadline();
+    mode = "assistant";
+    redrawPrompt();
   }
-  return answer;
-}
 
-export function showToolCall(toolCall) {
-  output.write(formatToolPreview(toolCall));
-}
+  function updateAssistantProgress() {}
 
-export async function requestToolApproval(toolCall) {
-  showToolCall(toolCall);
-
-  try {
-    const answer = (
-      await askWithInterrupt(
-        "Approve this call? [y] once / [a] always / [N] no ",
-      )
-    )
-      .trim()
-      .toLowerCase();
-    if (answer === "y") return "once";
-    if (answer === "a") return "always";
-    return "deny";
-  } catch (error) {
-    if (error?.name === "AbortError") return "deny";
-    throw error;
+  function showAssistantResponse(content) {
+    const markdown = content
+      .filter((block) => block.type === "text")
+      .map((block) => block.text)
+      .join("");
+    if (!markdown.trim()) return false;
+    writeAbovePrompt(
+      `${colorize("ai>", "green")} ${renderMarkdown(markdown)}\n`,
+    );
+    return true;
   }
-}
 
-export function showToolPermissions(toolNames) {
-  const names = [...toolNames].sort();
-  const lines = names.length
-    ? ["Remembered tool permissions:", ...names.map((name) => `  ${name}`)]
-    : ["No remembered tool permissions."];
-  output.write(
-    lines.map((line) => formatDimLine(sanitizeTerminalText(line))).join(""),
-  );
-}
-
-export function showToolPermissionMessage(message) {
-  output.write(formatDimLine(sanitizeTerminalText(message)));
-}
-
-export function showThinking() {
-  output.write(formatDimLine("  thinking..."));
-}
-
-export function showTokenUsage(tokensUsed, maxTokens) {
-  const used = Number.isSafeInteger(tokensUsed)
-    ? tokensUsed.toLocaleString()
-    : "unavailable";
-  output.write(
-    formatDimLine(`  context tokens: ${used} / ${maxTokens.toLocaleString()}`),
-  );
-}
-
-export function startAssistantProgress() {
-  assistantCharactersReceived = 0;
-  writeAssistantProgress();
-}
-
-export function updateAssistantProgress(text) {
-  assistantCharactersReceived += text.length;
-  writeAssistantProgress();
-}
-
-export function showAssistantResponse(content) {
-  const markdown = content
-    .filter((block) => block.type === "text")
-    .map((block) => block.text)
-    .join("");
-
-  if (assistantProgressVisible) {
-    clearCurrentLine();
-    assistantProgressVisible = false;
+  function clearAssistantProgress() {
+    if (mode === "assistant") mode = "idle";
+    redrawPrompt();
   }
-  if (!markdown.trim()) return false;
 
-  output.write(`${formatAssistantLabel()}${renderMarkdown(markdown)}\n`);
-  return true;
+  function showError(error) {
+    const message = error instanceof Error ? error.message : String(error);
+    writeAbovePrompt(`${colorize(`  error: ${message}`, "dim")}\n`);
+  }
+
+  function takeSteeringMessages() {
+    return steering.splice(0);
+  }
+
+  function close() {
+    if (closing) return;
+    closing = true;
+    modalWaiter?.reject(abortError());
+    idleWaiter?.reject(abortError());
+    if (rl && !rl.closed) rl.close();
+  }
+
+  return {
+    askUser,
+    clearAssistantProgress,
+    close,
+    readUserMessage,
+    requestToolApproval,
+    showAssistantResponse,
+    showError,
+    showThinking,
+    showTokenUsage,
+    showToolCall,
+    showToolPermissionMessage,
+    showToolPermissions,
+    startAssistantProgress,
+    takeSteeringMessages,
+    updateAssistantProgress,
+  };
 }
 
-export function clearAssistantProgress() {
-  if (!assistantProgressVisible) return;
+const terminal = createTerminalUI({ input: stdin, output: stdout });
 
-  clearCurrentLine();
-  assistantProgressVisible = false;
-  output.write("\n");
-}
-
-export function showError(error) {
-  const message = error instanceof Error ? error.message : String(error);
-  output.write(formatDimLine(`  error: ${message}`));
-}
+export const {
+  askUser,
+  clearAssistantProgress,
+  close,
+  readUserMessage,
+  requestToolApproval,
+  showAssistantResponse,
+  showError,
+  showThinking,
+  showTokenUsage,
+  showToolCall,
+  showToolPermissionMessage,
+  showToolPermissions,
+  startAssistantProgress,
+  takeSteeringMessages,
+  updateAssistantProgress,
+} = terminal;

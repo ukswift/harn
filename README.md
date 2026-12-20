@@ -6,6 +6,7 @@ conversations, and take action using connected tools.
 ## Currently supported
 
 - Multi-turn conversations with streaming responses and Markdown rendering.
+- Mid-turn steering while the assistant responds or runs tools.
 - Anthropic and DeepSeek model providers.
 - MCP tools from configured stdio servers.
 - The built-in `ask_user` tool for clarifying questions and choices.
@@ -68,12 +69,15 @@ npm start
 
 ## Terminal use
 
-Run Harn in an interactive terminal. Its live character counter and prompts use
-terminal cursor-control sequences. Piped or redirected output is not supported;
-ANSI color and cursor-control sequences may appear literally, and prompts may
-not behave as expected. Harn rings the terminal bell when a turn completes or
-it waits for an answer or approval; audible behavior depends on terminal
-settings. Press Up at a user prompt to recall a previous message.
+Run Harn in an interactive terminal. During a response or tool sequence, submit
+a line at the `steer>` prompt to queue direction for the next model request.
+The current response and any in-progress tool batch are not interrupted.
+Answers to `ask_user` and tool-approval prompts are handled as answers, not
+steering. Piped or redirected output is not supported; ANSI color and
+cursor-control sequences may appear literally, and prompts may not behave as
+expected. Harn rings the terminal bell when a turn completes or it waits for an
+answer or approval; audible behavior depends on terminal settings. Press Up at
+a user prompt to recall a previous message.
 
 If a request fails while its response stream is active, progress updates may
 still appear after the error message. Stream cancellation and listener cleanup
@@ -101,9 +105,6 @@ the user's answer to the conversation. It does not require separate approval.
 
 ## Planned work
 
-- [ ] Ignore terminal input while a provider response is pending or streaming.
-- [ ] Add mid-turn steering so users can guide the assistant during a response
-  or tool sequence.
 - [x] Add configurable terminal-bell and desktop notifications for important
   assistant events.
 - [x] Display the current context token count as `used / maximum`.

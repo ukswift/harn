@@ -37,6 +37,21 @@ function makeToolErrorResult(toolUseId, error) {
   };
 }
 
+function appendSteering(messages, steeringMessages) {
+  const steering = `Additional user direction:\n${steeringMessages.join("\n")}`;
+  const lastMessage = messages.at(-1);
+
+  if (lastMessage?.role !== "user") {
+    messages.push({ role: "user", content: steering });
+  } else if (typeof lastMessage.content === "string") {
+    lastMessage.content += `\n\n${steering}`;
+  } else if (Array.isArray(lastMessage.content)) {
+    lastMessage.content.push({ type: "text", text: steering });
+  } else {
+    throw new Error("Cannot append steering to an unsupported user message.");
+  }
+}
+
 export function formatToolResult(result) {
   const content = result.content.map((block) => {
     if (block.type === "text") {
@@ -164,6 +179,9 @@ async function continueConversation(
   permissions,
 ) {
   while (true) {
+    const steering = terminal.takeSteeringMessages();
+    if (steering.length > 0) appendSteering(messages, steering);
+
     terminal.startAssistantProgress();
     const stream = sendMessage({ messages, tools: tools.providerTools });
     stream.on("text", terminal.updateAssistantProgress);
@@ -281,6 +299,7 @@ async function main() {
       }
     }
   } finally {
+    terminal.close();
     await Promise.all([...mcpClients.values()].map((client) => client.close()));
   }
 }
