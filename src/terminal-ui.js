@@ -128,16 +128,42 @@ export async function askUser(question, options = []) {
   return answer;
 }
 
-export async function requestToolApproval(toolCall) {
+export function showToolCall(toolCall) {
   output.write(formatToolPreview(toolCall));
+}
+
+export async function requestToolApproval(toolCall) {
+  showToolCall(toolCall);
 
   try {
-    const answer = await askWithInterrupt("Approve this tool call? [y/N] ");
-    return answer.trim().toLowerCase() === "y";
+    const answer = (
+      await askWithInterrupt(
+        "Approve this call? [y] once / [a] always / [N] no ",
+      )
+    )
+      .trim()
+      .toLowerCase();
+    if (answer === "y") return "once";
+    if (answer === "a") return "always";
+    return "deny";
   } catch (error) {
-    if (error?.name === "AbortError") return false;
+    if (error?.name === "AbortError") return "deny";
     throw error;
   }
+}
+
+export function showToolPermissions(toolNames) {
+  const names = [...toolNames].sort();
+  const lines = names.length
+    ? ["Remembered tool permissions:", ...names.map((name) => `  ${name}`)]
+    : ["No remembered tool permissions."];
+  output.write(
+    lines.map((line) => formatDimLine(sanitizeTerminalText(line))).join(""),
+  );
+}
+
+export function showToolPermissionMessage(message) {
+  output.write(formatDimLine(sanitizeTerminalText(message)));
 }
 
 export function showThinking() {

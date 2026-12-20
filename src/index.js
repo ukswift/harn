@@ -3,6 +3,10 @@ import { pathToFileURL } from "node:url";
 import { sendMessage } from "./api.js";
 import { config } from "./config.js";
 import { connectMcpServers, discoverMcpTools } from "./mcp.js";
+import {
+  loadToolPermissions,
+  saveToolPermissions,
+} from "./tool-permissions.js";
 import { loadBuiltinTools } from "./tools.js";
 import * as terminal from "./terminal-ui.js";
 
@@ -97,7 +101,7 @@ export function getContextTokenCount(usage) {
   return Number.isSafeInteger(total) ? total : null;
 }
 
-async function executeApprovedToolCalls(toolCalls, toolsByName) {
+async function executeApprovedToolCalls(toolCalls, toolsByName, permissions) {
   const results = [];
 
   for (const toolCall of toolCalls) {
@@ -109,14 +113,29 @@ async function executeApprovedToolCalls(toolCalls, toolsByName) {
       continue;
     }
 
-    if (
-      tool.requiresApproval !== false &&
-      !(await terminal.requestToolApproval(toolCall))
-    ) {
-      results.push(
-        makeToolErrorResult(toolCall.id, "User denied this tool call."),
-      );
-      continue;
+    const requiresApproval = tool.requiresApproval !== false;
+    if (requiresApproval && permissions.has(tool.name)) {
+      terminal.showToolCall(toolCall);
+    }
+    if (requiresApproval && !permissions.has(tool.name)) {
+      const decision = await terminal.requestToolApproval(toolCall);
+      if (decision === "deny") {
+        results.push(
+          makeToolErrorResult(toolCall.id, "User denied this tool call."),
+        );
+        continue;
+      }
+      if (decision === "always") {
+        const updatedPermissions = new Set(permissions).add(tool.name);
+        try {
+          await saveToolPermissions(updatedPermissions);
+          permissions.add(tool.name);
+        } catch (error) {
+          terminal.showError(error);
+          results.push(makeToolErrorResult(toolCall.id, error));
+          continue;
+        }
+      }
     }
 
     try {
@@ -136,7 +155,12 @@ async function executeApprovedToolCalls(toolCalls, toolsByName) {
   return results;
 }
 
-async function continueConversation(messages, tools, contextUsage) {
+async function continueConversation(
+  messages,
+  tools,
+  contextUsage,
+  permissions,
+) {
   while (true) {
     terminal.startAssistantProgress();
     const stream = sendMessage({ messages, tools: tools.providerTools });
@@ -157,20 +181,69 @@ async function continueConversation(messages, tools, contextUsage) {
     terminal.showTokenUsage(contextUsage.tokens, config.MAX_CONTEXT_TOKENS);
     if (toolCalls.length === 0) return;
 
-    const toolResults = await executeApprovedToolCalls(toolCalls, tools.byName);
+    const toolResults = await executeApprovedToolCalls(
+      toolCalls,
+      tools.byName,
+      permissions,
+    );
     messages.push({ role: "user", content: toolResults });
   }
 }
 
-async function runTurn(messages, tools, contextUsage) {
+async function handlePermissionCommand(command, permissions) {
+  if (command === "/permissions") {
+    terminal.showToolPermissions(permissions);
+    return true;
+  }
+
+  if (command === "/permissions revoke-all") {
+    await saveToolPermissions(new Set());
+    permissions.clear();
+    terminal.showToolPermissionMessage(
+      "Revoked all remembered tool permissions.",
+    );
+    return true;
+  }
+
+  const revokeMatch = command.match(/^\/permissions revoke (\S+)$/);
+  if (revokeMatch) {
+    const [, toolName] = revokeMatch;
+    if (!permissions.has(toolName)) {
+      terminal.showToolPermissionMessage(
+        `No remembered permission for ${toolName}.`,
+      );
+      return true;
+    }
+
+    const updatedPermissions = new Set(permissions);
+    updatedPermissions.delete(toolName);
+    await saveToolPermissions(updatedPermissions);
+    permissions.delete(toolName);
+    terminal.showToolPermissionMessage(`Revoked permission for ${toolName}.`);
+    return true;
+  }
+
+  if (command.startsWith("/permissions")) {
+    terminal.showToolPermissionMessage(
+      "Usage: /permissions, /permissions revoke <tool-name>, or " +
+        "/permissions revoke-all",
+    );
+    return true;
+  }
+
+  return false;
+}
+
+async function runTurn(messages, tools, contextUsage, permissions) {
   const userMessage = await terminal.readUserMessage();
   if (!userMessage) return;
+  if (await handlePermissionCommand(userMessage, permissions)) return;
 
   messages.push({ role: "user", content: userMessage });
   terminal.showThinking();
 
   try {
-    await continueConversation(messages, tools, contextUsage);
+    await continueConversation(messages, tools, contextUsage, permissions);
   } finally {
     terminal.clearAssistantProgress();
   }
@@ -180,6 +253,7 @@ async function main() {
   const mcpClients = await connectMcpServers();
   try {
     const discoveredTools = await discoverTools(mcpClients);
+    const permissions = await loadToolPermissions();
     const tools = {
       providerTools: discoveredTools.map(
         ({ name, description, input_schema }) => ({
@@ -195,7 +269,7 @@ async function main() {
 
     for (;;) {
       try {
-        await runTurn(messages, tools, contextUsage);
+        await runTurn(messages, tools, contextUsage, permissions);
       } catch (error) {
         if (error?.name === "AbortError") return;
         terminal.showError(error);

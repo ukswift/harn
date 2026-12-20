@@ -74,9 +74,14 @@ Copy `mcp.example.json` to `mcp.json` and add any server credentials there.
 argument placeholder is replaced with the project directory.
 
 Harn loads stdio servers from `mcp.json`, discovers their tools at startup, and
-offers those tools to the AI provider. It asks for approval before each tool
-call and sends the result back to the conversation. The included filesystem
-server is restricted to this project directory.
+offers those tools to the AI provider. Tool calls require approval unless that
+individual tool has been remembered. Choose `a` at an approval prompt to always
+allow that tool; Harn saves the permission in the ignored
+`.tool-permissions.json` file. Choose `y` to approve only once, or `N` to deny.
+Remembered tool calls are still shown in the terminal before execution.
+Use `/permissions` to list remembered tools, `/permissions revoke <tool-name>`
+to revoke one, or `/permissions revoke-all` to clear them. The included
+filesystem server is restricted to this project directory.
 
 The built-in `ask_user` tool displays its question in the terminal and returns
 the user's answer to the conversation. It does not require separate approval.
@@ -85,7 +90,7 @@ the user's answer to the conversation. It does not require separate approval.
 
 - [ ] Ignore terminal input while a provider response is pending or streaming.
 - [x] Display the current context token count as `used / maximum`.
-- [ ] Persist tool approvals per tool in an ignored local file, with a way to
+- [x] Persist tool approvals per tool in an ignored local file, with a way to
   revoke them.
 - [ ] Add stream cancellation and listener cleanup during final polishing.
 - [ ] Allow configuration and secrets to come from a vault in addition to `.env.local`.
