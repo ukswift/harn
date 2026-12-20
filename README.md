@@ -1,12 +1,16 @@
 # Harn
 
-Harn is a small, multi-turn AI chat CLI. It streams responses from Anthropic or
-DeepSeek, shows a character counter while a reply is arriving, then renders the
-completed response as terminal-friendly Markdown.
+Harn is a general-purpose AI assistant that can understand requests, hold
+conversations, and take action using connected tools.
 
-The assistant can ask clarifying questions with `ask_user`, including optional
-choices. File operations and other external capabilities are provided by
-configured MCP servers.
+## Currently supported
+
+- Multi-turn conversations with streaming responses and Markdown rendering.
+- Anthropic and DeepSeek model providers.
+- MCP tools from configured stdio servers.
+- The built-in `ask_user` tool for clarifying questions and choices.
+- Per-tool approval, remembered permissions, and revocation.
+- Current context token usage displayed against the configured model limit.
 
 ## Requirements
 
