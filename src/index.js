@@ -41,9 +41,9 @@ async function executeApprovedToolCalls(toolCalls) {
 
 async function continueConversation(messages) {
   while (true) {
-    terminal.showAssistantLabel();
+    terminal.startAssistantProgress();
     const stream = sendMessage({ messages });
-    stream.on("text", terminal.showAssistantText);
+    stream.on("text", terminal.updateAssistantProgress);
 
     const message = await stream.finalMessage();
     messages.push({ role: "assistant", content: message.content });
@@ -73,7 +73,7 @@ async function runTurn(messages) {
   try {
     await continueConversation(messages);
   } finally {
-    terminal.finishAssistantResponse();
+    terminal.clearAssistantProgress();
   }
 }
 

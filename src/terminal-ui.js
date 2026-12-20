@@ -1,11 +1,10 @@
 import readline from "node:readline/promises";
+import { clearLine, cursorTo } from "node:readline";
 import { stdin as input, stdout as output } from "node:process";
 import { Marked } from "marked";
 import { markedTerminal } from "marked-terminal";
 
-const markdownParser = new Marked(
-  markedTerminal({ showSectionPrefix: false }),
-);
+const markdownParser = new Marked(markedTerminal({ showSectionPrefix: false }));
 
 const ANSI = {
   cyan: "\x1b[1;36m",
@@ -17,6 +16,7 @@ const ANSI = {
 const CONTROL_CHARS_RE =
   /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g;
 let assistantCharactersReceived = 0;
+let assistantProgressVisible = false;
 let userMessageHistory = [];
 
 function colorize(text, color) {
@@ -32,13 +32,15 @@ function formatAssistantLabel() {
 }
 
 function clearCurrentLine() {
-  output.write("\r\x1b[2K");
+  cursorTo(output, 0);
+  clearLine(output, 0);
 }
 
 function writeAssistantProgress() {
   const count = assistantCharactersReceived.toLocaleString();
   clearCurrentLine();
   output.write(`${formatAssistantLabel()}${count} chars received`);
+  assistantProgressVisible = true;
 }
 
 function formatDimLine(text) {
@@ -72,10 +74,7 @@ function formatToolPreview(toolCall) {
   if (typeof toolInput.content === "string") {
     lines.push("", sanitizeTerminalText(toolInput.content));
   } else if (Object.keys(toolInput).length > 0) {
-    lines.push(
-      "",
-      sanitizeTerminalText(JSON.stringify(toolInput, null, 2)),
-    );
+    lines.push("", sanitizeTerminalText(JSON.stringify(toolInput, null, 2)));
   }
 
   return `${lines.join("\n")}\n`;
@@ -96,7 +95,9 @@ async function askWithInterrupt(promptText, history = []) {
 }
 
 export async function readUserMessage() {
-  return (await askWithInterrupt(formatUserPrompt(), userMessageHistory)).trim();
+  return (
+    await askWithInterrupt(formatUserPrompt(), userMessageHistory)
+  ).trim();
 }
 
 export async function requestToolApproval(toolCall) {
@@ -115,12 +116,12 @@ export function showThinking() {
   output.write(formatDimLine("  thinking..."));
 }
 
-export function showAssistantLabel() {
+export function startAssistantProgress() {
   assistantCharactersReceived = 0;
   writeAssistantProgress();
 }
 
-export function showAssistantText(text) {
+export function updateAssistantProgress(text) {
   assistantCharactersReceived += text.length;
   writeAssistantProgress();
 }
@@ -131,19 +132,25 @@ export function showAssistantResponse(content) {
     .map((block) => block.text)
     .join("");
 
-  clearCurrentLine();
+  if (assistantProgressVisible) {
+    clearCurrentLine();
+    assistantProgressVisible = false;
+  }
   if (!markdown.trim()) return false;
 
   output.write(`${formatAssistantLabel()}${renderMarkdown(markdown)}\n`);
   return true;
 }
 
+export function clearAssistantProgress() {
+  if (!assistantProgressVisible) return;
+
+  clearCurrentLine();
+  assistantProgressVisible = false;
+  output.write("\n");
+}
+
 export function showError(error) {
   const message = error instanceof Error ? error.message : String(error);
   output.write(formatDimLine(`  error: ${message}`));
-}
-
-export function finishAssistantResponse() {
-  clearCurrentLine();
-  output.write("\n");
 }
