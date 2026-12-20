@@ -51,7 +51,8 @@ npm start
 Run Harn in an interactive terminal. Its live character counter and prompts use
 terminal cursor-control sequences. Piped or redirected output is not supported;
 ANSI color and cursor-control sequences may appear literally, and prompts may
-not behave as expected.
+not behave as expected. Press Up at a user prompt to recall a previous
+message.
 
 If a request fails while its response stream is active, progress updates may
 still appear after the error message. Stream cancellation and listener cleanup
