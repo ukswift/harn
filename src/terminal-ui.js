@@ -65,6 +65,7 @@ export function createTerminalUI({ input, output }) {
   let modalWaiter;
   let inputEnded = false;
   let closing = false;
+  let turnInterruptHandler;
 
   function currentPrompt() {
     if (promptText) return promptText;
@@ -139,6 +140,17 @@ export function createTerminalUI({ input, output }) {
   }
 
   function handleSigint() {
+    if (turnInterruptHandler) {
+      const waiter = modalWaiter;
+      if (waiter) {
+        modalWaiter = undefined;
+        finishModal(waiter);
+        waiter.reject(abortError());
+      }
+      turnInterruptHandler();
+      return;
+    }
+
     const isModal = Boolean(modalWaiter);
     const waiter = modalWaiter ?? idleWaiter;
     if (waiter) {
@@ -303,6 +315,17 @@ export function createTerminalUI({ input, output }) {
     return steering.splice(0);
   }
 
+  function setTurnInterruptHandler(handler) {
+    if (handler !== undefined && typeof handler !== "function") {
+      throw new TypeError("Turn interrupt handler must be a function");
+    }
+    turnInterruptHandler = handler;
+  }
+
+  function showTurnInterrupted() {
+    writeAbovePrompt(`${colorize("  turn interrupted", "dim")}\n`);
+  }
+
   function close() {
     if (closing) return;
     closing = true;
@@ -320,11 +343,13 @@ export function createTerminalUI({ input, output }) {
     showAssistantResponse,
     showError,
     showThinking,
+    showTurnInterrupted,
     showTokenUsage,
     showToolCall,
     showToolPermissionMessage,
     showToolPermissions,
     startAssistantProgress,
+    setTurnInterruptHandler,
     takeSteeringMessages,
     updateAssistantProgress,
   };
@@ -341,11 +366,13 @@ export const {
   showAssistantResponse,
   showError,
   showThinking,
+  showTurnInterrupted,
   showTokenUsage,
   showToolCall,
   showToolPermissionMessage,
   showToolPermissions,
   startAssistantProgress,
+  setTurnInterruptHandler,
   takeSteeringMessages,
   updateAssistantProgress,
 } = terminal;

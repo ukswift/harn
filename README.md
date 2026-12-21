@@ -71,18 +71,15 @@ npm start
 
 Run Harn in an interactive terminal. During a response or tool sequence, submit
 a line at the `steer>` prompt to queue direction for the next model request.
-The current response and any in-progress tool batch are not interrupted.
+Steering does not interrupt the current response; press Ctrl+C to cancel the
+active turn and return to the prompt. A tool that is already running may need
+to finish before control returns. Press Ctrl+C at an idle prompt to close Harn.
 Answers to `ask_user` and tool-approval prompts are handled as answers, not
 steering. Piped or redirected output is not supported; ANSI color and
 cursor-control sequences may appear literally, and prompts may not behave as
 expected. Harn rings the terminal bell when a turn completes or it waits for an
 answer or approval; audible behavior depends on terminal settings. Press Up at
 a user prompt to recall a previous message.
-
-If a request fails while its response stream is active, progress updates may
-still appear after the error message. Stream cancellation and listener cleanup
-are deferred until final polishing to avoid adding complexity to the current
-flow.
 
 ## MCP servers
 

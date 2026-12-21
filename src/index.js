@@ -117,10 +117,25 @@ export function getContextTokenCount(usage) {
   return Number.isSafeInteger(total) ? total : null;
 }
 
-async function executeApprovedToolCalls(toolCalls, toolsByName, permissions) {
+async function executeApprovedToolCalls(
+  toolCalls,
+  toolsByName,
+  permissions,
+  signal,
+) {
   const results = [];
 
   for (const toolCall of toolCalls) {
+    if (signal.aborted) {
+      results.push(
+        makeToolErrorResult(
+          toolCall.id,
+          "Turn interrupted before tool execution.",
+        ),
+      );
+      continue;
+    }
+
     const tool = toolsByName.get(toolCall.name);
     if (!tool) {
       results.push(
@@ -155,6 +170,16 @@ async function executeApprovedToolCalls(toolCalls, toolsByName, permissions) {
       }
     }
 
+    if (signal.aborted) {
+      results.push(
+        makeToolErrorResult(
+          toolCall.id,
+          "Turn interrupted before tool execution.",
+        ),
+      );
+      continue;
+    }
+
     try {
       const result = await tool.call(toolCall.input);
       results.push({
@@ -164,7 +189,7 @@ async function executeApprovedToolCalls(toolCalls, toolsByName, permissions) {
         ...(result.isError && { is_error: true }),
       });
     } catch (error) {
-      if (error?.name === "AbortError") throw error;
+      if (error?.name === "AbortError" && !signal.aborted) throw error;
       results.push(makeToolErrorResult(toolCall.id, error));
     }
   }
@@ -177,16 +202,23 @@ async function continueConversation(
   tools,
   contextUsage,
   permissions,
+  signal,
 ) {
   while (true) {
+    signal.throwIfAborted();
     const steering = terminal.takeSteeringMessages();
     if (steering.length > 0) appendSteering(messages, steering);
 
     terminal.startAssistantProgress();
-    const stream = sendMessage({ messages, tools: tools.providerTools });
+    const stream = sendMessage({
+      messages,
+      tools: tools.providerTools,
+      signal,
+    });
     stream.on("text", terminal.updateAssistantProgress);
 
     const message = await stream.finalMessage();
+    signal.throwIfAborted();
     contextUsage.tokens = getContextTokenCount(message.usage);
     messages.push({ role: "assistant", content: message.content });
 
@@ -208,8 +240,10 @@ async function continueConversation(
       toolCalls,
       tools.byName,
       permissions,
+      signal,
     );
     messages.push({ role: "user", content: toolResults });
+    signal.throwIfAborted();
   }
 }
 
@@ -265,9 +299,21 @@ async function runTurn(messages, tools, contextUsage, permissions) {
   messages.push({ role: "user", content: userMessage });
   terminal.showThinking();
 
+  const controller = new AbortController();
+  terminal.setTurnInterruptHandler(() => controller.abort());
   try {
-    await continueConversation(messages, tools, contextUsage, permissions);
+    await continueConversation(
+      messages,
+      tools,
+      contextUsage,
+      permissions,
+      controller.signal,
+    );
+  } catch (error) {
+    if (!controller.signal.aborted) throw error;
+    terminal.showTurnInterrupted();
   } finally {
+    terminal.setTurnInterruptHandler(undefined);
     terminal.clearAssistantProgress();
   }
 }
