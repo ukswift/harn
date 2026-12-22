@@ -108,4 +108,5 @@ the user's answer to the conversation. It does not require separate approval.
 - [x] Persist tool approvals per tool in an ignored local file, with a way to
   revoke them.
 - [ ] Add stream cancellation and listener cleanup during final polishing.
+- [ ] Implement prompt caching.
 - [ ] Allow configuration and secrets to come from a vault in addition to `.env.local`.
