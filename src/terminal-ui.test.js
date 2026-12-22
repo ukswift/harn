@@ -5,8 +5,10 @@ import { createTerminalUI } from "./terminal-ui.js";
 
 function createTestTerminal(t, { interactive = false } = {}) {
   const input = new PassThrough();
+  const outputChunks = [];
   const output = new Writable({
-    write(_chunk, _encoding, callback) {
+    write(chunk, _encoding, callback) {
+      outputChunks.push(chunk.toString());
       callback();
     },
   });
@@ -15,12 +17,53 @@ function createTestTerminal(t, { interactive = false } = {}) {
   input.setRawMode = () => {};
   const terminal = createTerminalUI({ input, output });
   t.after(() => terminal.close());
-  return { input, terminal };
+  return { getOutput: () => outputChunks.join(""), input, terminal };
 }
 
 function nextTurn() {
   return new Promise((resolve) => setImmediate(resolve));
 }
+
+function press(input, char, name = char) {
+  input.emit("keypress", char, { name, sequence: char });
+}
+
+test("@ opens a filtered file picker and inserts the selected path", async (t) => {
+  const { getOutput, input, terminal } = createTestTerminal(t, {
+    interactive: true,
+  });
+  const message = terminal.readUserMessage();
+
+  press(input, "@");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.match(getOutput(), /@ files \(\d+ matches\)/);
+
+  for (const char of "src/terminal-ui.test.js") press(input, char);
+  press(input, "\r", "return");
+  await nextTurn();
+
+  for (const char of " summarize") press(input, char);
+  press(input, "\r", "return");
+
+  assert.equal(await message, '@"src/terminal-ui.test.js" summarize');
+});
+
+test("@ picker selects the next filtered file with the down arrow", async (t) => {
+  const { input, terminal } = createTestTerminal(t, { interactive: true });
+  const message = terminal.readUserMessage();
+
+  press(input, "@");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  for (const char of "src/") press(input, char);
+  press(input, "\u001b[B", "down");
+  press(input, "\r", "return");
+  await nextTurn();
+
+  for (const char of " inspect") press(input, char);
+  press(input, "\r", "return");
+
+  assert.equal(await message, '@"src/client.js" inspect');
+});
 
 test("assistant-time input is queued for the next model request", async (t) => {
   const { input, terminal } = createTestTerminal(t);

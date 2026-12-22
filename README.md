@@ -74,12 +74,18 @@ a line at the `steer>` prompt to queue direction for the next model request.
 Steering does not interrupt the current response; press Ctrl+C to cancel the
 active turn and return to the prompt. A tool that is already running may need
 to finish before control returns. Press Ctrl+C at an idle prompt to close Harn.
-Answers to `ask_user` and tool-approval prompts are handled as answers, not
-steering. Piped or redirected output is not supported; ANSI color and
-cursor-control sequences may appear literally, and prompts may not behave as
-expected. Harn rings the terminal bell when a turn completes or it waits for an
-answer or approval; audible behavior depends on terminal settings. Press Up at
-a user prompt to recall a previous message.
+Type `@` in a prompt to open a project-file picker. Use Up/Down to choose a
+file and Enter to attach it; type to filter the list or press Esc to cancel.
+Attached text files are limited to 128 KB each and 10 files per message.
+PNG, JPEG, GIF, and WebP images are attached as images, and PDFs as document
+blocks. Attachments are limited to 512 KB total. Hidden files, dependency directories,
+and local configuration files are not listed or attachable. Answers to
+`ask_user` and tool-approval prompts are handled as answers, not steering.
+Piped or redirected output is not supported; ANSI color and cursor-control
+sequences may appear literally, and prompts may not behave as expected. Harn
+rings the terminal bell when a turn completes or it waits for an answer or
+approval; audible behavior depends on terminal settings. Press Up at a user
+prompt to recall a previous message.
 
 ## MCP servers
 
@@ -103,10 +109,10 @@ the user's answer to the conversation. It does not require separate approval.
 ## Planned work
 
 - [x] Add configurable terminal-bell and desktop notifications for important
-  assistant events.
+      assistant events.
 - [x] Display the current context token count as `used / maximum`.
 - [x] Persist tool approvals per tool in an ignored local file, with a way to
-  revoke them.
+      revoke them.
 - [ ] Add stream cancellation and listener cleanup during final polishing.
 - [ ] Implement prompt caching.
 - [ ] Allow configuration and secrets to come from a vault in addition to `.env.local`.

@@ -4,6 +4,7 @@ import { sendMessage } from "./api.js";
 import { config } from "./config.js";
 import { connectMcpServers, discoverMcpTools } from "./mcp.js";
 import { notify } from "./notifications.js";
+import { attachResources } from "./resources.js";
 import {
   loadToolPermissions,
   saveToolPermissions,
@@ -37,16 +38,22 @@ function makeToolErrorResult(toolUseId, error) {
   };
 }
 
-function appendSteering(messages, steeringMessages) {
+async function appendSteering(messages, steeringMessages) {
   const steering = `Additional user direction:\n${steeringMessages.join("\n")}`;
+  const content = await attachResources(steering);
+  const blocks =
+    typeof content === "string" ? [{ type: "text", text: content }] : content;
   const lastMessage = messages.at(-1);
 
   if (lastMessage?.role !== "user") {
-    messages.push({ role: "user", content: steering });
+    messages.push({ role: "user", content: blocks });
   } else if (typeof lastMessage.content === "string") {
-    lastMessage.content += `\n\n${steering}`;
+    lastMessage.content = [
+      { type: "text", text: lastMessage.content },
+      ...blocks,
+    ];
   } else if (Array.isArray(lastMessage.content)) {
-    lastMessage.content.push({ type: "text", text: steering });
+    lastMessage.content.push(...blocks);
   } else {
     throw new Error("Cannot append steering to an unsupported user message.");
   }
@@ -207,7 +214,7 @@ async function continueConversation(
   while (true) {
     signal.throwIfAborted();
     const steering = terminal.takeSteeringMessages();
-    if (steering.length > 0) appendSteering(messages, steering);
+    if (steering.length > 0) await appendSteering(messages, steering);
 
     terminal.startAssistantProgress();
     const stream = sendMessage({
@@ -296,7 +303,10 @@ async function runTurn(messages, tools, contextUsage, permissions) {
   if (!userMessage) return;
   if (await handlePermissionCommand(userMessage, permissions)) return;
 
-  messages.push({ role: "user", content: userMessage });
+  messages.push({
+    role: "user",
+    content: await attachResources(userMessage),
+  });
   terminal.showThinking();
 
   const controller = new AbortController();

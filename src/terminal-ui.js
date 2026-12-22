@@ -1,7 +1,14 @@
-import { clearLine, createInterface, cursorTo } from "node:readline";
+import {
+  clearLine,
+  clearScreenDown,
+  createInterface,
+  cursorTo,
+  moveCursor,
+} from "node:readline";
 import { exit, stdin, stdout } from "node:process";
 import { Marked } from "marked";
 import { markedTerminal } from "marked-terminal";
+import { listResources } from "./resources.js";
 
 const markdownParser = new Marked(markedTerminal({ showSectionPrefix: false }));
 const ANSI = {
@@ -37,7 +44,8 @@ function formatToolPreview(toolCall) {
     `\n${colorize(`Tool call: ${sanitize(toolCall.name)}`, "dim")}`,
   ];
 
-  if (typeof input.path === "string") lines.push(`Path: ${sanitize(input.path)}`);
+  if (typeof input.path === "string")
+    lines.push(`Path: ${sanitize(input.path)}`);
   if (typeof input.content === "string") {
     lines.push("", sanitize(input.content));
   } else if (Object.keys(input).length > 0) {
@@ -66,6 +74,7 @@ export function createTerminalUI({ input, output }) {
   let inputEnded = false;
   let closing = false;
   let turnInterruptHandler;
+  let resourcePicker;
 
   function currentPrompt() {
     if (promptText) return promptText;
@@ -83,6 +92,12 @@ export function createTerminalUI({ input, output }) {
   }
 
   function writeAbovePrompt(text) {
+    const picker = resourcePicker;
+    if (picker) {
+      removeResourcePicker();
+      picker.visible = false;
+    }
+
     const rendered = text.endsWith("\n") ? text : `${text}\n`;
     if (!rl || rl.closed || !promptVisible) {
       output.write(rendered);
@@ -98,6 +113,12 @@ export function createTerminalUI({ input, output }) {
       output.write(`\n${rendered}`);
     }
     redrawPrompt();
+
+    if (picker) {
+      resourcePicker = picker;
+      rl.history = [];
+      renderResourcePicker();
+    }
   }
 
   function ensureReadline() {
@@ -108,10 +129,179 @@ export function createTerminalUI({ input, output }) {
     rl.on("line", handleLine);
     rl.on("SIGINT", handleSigint);
     rl.on("close", handleClose);
+    input.on("keypress", handleKeypress);
+  }
+
+  function getPickerMatches(line = rl.line, cursor = rl.cursor) {
+    if (!resourcePicker) return [];
+    const queryEnd = Math.max(
+      resourcePicker.atIndex + 1,
+      Math.min(cursor, line.length - resourcePicker.suffix.length),
+    );
+    const query = line.slice(resourcePicker.atIndex + 1, queryEnd);
+    resourcePicker.query = query;
+    return resourcePicker.resources.filter((resource) =>
+      resource.toLowerCase().includes(query.toLowerCase()),
+    );
+  }
+
+  function renderResourcePicker() {
+    if (!resourcePicker || !rl || rl.closed) return;
+
+    const matches = getPickerMatches();
+    resourcePicker.selectedIndex = Math.min(
+      resourcePicker.selectedIndex,
+      Math.max(0, matches.length - 1),
+    );
+    const columns = Math.max(24, (output.columns || 80) - 2);
+    const lines = [
+      `@ files (${matches.length} matches) - up/down, Enter to attach, Esc to cancel`,
+    ];
+    if (resourcePicker.error) {
+      lines.push(`  Error: ${resourcePicker.error}`);
+    } else if (resourcePicker.loading) {
+      lines.push("  Loading project files...");
+    } else if (!matches.length) {
+      lines.push("  No matching project files");
+    } else {
+      const firstIndex = Math.max(
+        0,
+        Math.min(resourcePicker.selectedIndex - 2, matches.length - 5),
+      );
+      for (let index = firstIndex; index < firstIndex + 5; index += 1) {
+        const resource = matches[index];
+        const marker = index === resourcePicker.selectedIndex ? "> " : "  ";
+        lines.push(resource ? `${marker}${resource}` : "");
+      }
+    }
+
+    const renderedLines = lines.map((line) => line.slice(0, columns));
+    if (resourcePicker.visible) {
+      cursorTo(output, 0);
+      moveCursor(output, 0, -resourcePicker.renderedLineCount);
+      clearScreenDown(output);
+    } else if (promptVisible) {
+      cursorTo(output, 0);
+      clearLine(output, 0);
+    }
+    output.write(`${renderedLines.join("\n")}\n`);
+    resourcePicker.visible = true;
+    resourcePicker.renderedLineCount = renderedLines.length;
+    redrawPrompt();
+  }
+
+  function removeResourcePicker({ redraw = true } = {}) {
+    if (!resourcePicker) return;
+    const picker = resourcePicker;
+    resourcePicker = undefined;
+    rl.history = picker.history;
+
+    if (picker.visible && interactive && rl && !rl.closed) {
+      cursorTo(output, 0);
+      moveCursor(
+        output,
+        0,
+        promptVisible
+          ? -picker.renderedLineCount
+          : -(picker.renderedLineCount + 1),
+      );
+      clearScreenDown(output);
+    }
+    if (redraw && rl && !rl.closed) redrawPrompt();
+  }
+
+  function selectResource(resource) {
+    const picker = resourcePicker;
+    if (!picker) return;
+    removeResourcePicker({ redraw: false });
+    const mention = `@${JSON.stringify(resource)}`;
+    rl.line = `${picker.prefix}${mention}${picker.suffix}`;
+    rl.cursor = picker.prefix.length + mention.length;
+    redrawPrompt();
+  }
+
+  function openResourcePicker() {
+    if (!interactive || modalWaiter || resourcePicker) return;
+    const atIndex = rl.cursor - 1;
+    resourcePicker = {
+      atIndex,
+      error: undefined,
+      history: rl.history,
+      loading: true,
+      prefix: rl.line.slice(0, atIndex),
+      query: "",
+      renderedLineCount: 0,
+      resources: [],
+      selectedIndex: 0,
+      suffix: rl.line.slice(rl.cursor),
+      visible: false,
+    };
+    rl.history = [];
+    renderResourcePicker();
+
+    listResources().then(
+      (resources) => {
+        if (!resourcePicker) return;
+        resourcePicker.resources = resources;
+        resourcePicker.loading = false;
+        renderResourcePicker();
+      },
+      (error) => {
+        if (!resourcePicker) return;
+        resourcePicker.error =
+          error instanceof Error ? error.message : String(error);
+        resourcePicker.loading = false;
+        renderResourcePicker();
+      },
+    );
+  }
+
+  function handleKeypress(char, key = {}) {
+    if (resourcePicker) {
+      if (key.name === "escape") {
+        removeResourcePicker();
+      } else if (key.name === "up" || key.name === "down") {
+        const matches = getPickerMatches();
+        if (matches.length) {
+          const direction = key.name === "up" ? -1 : 1;
+          resourcePicker.selectedIndex =
+            (resourcePicker.selectedIndex + direction + matches.length) %
+            matches.length;
+          renderResourcePicker();
+        }
+      } else if (key.name !== "return" && key.name !== "enter") {
+        renderResourcePicker();
+      }
+      return;
+    }
+
+    if (
+      char === "@" &&
+      rl.cursor > 0 &&
+      (rl.cursor === 1 || !/\w/.test(rl.line[rl.cursor - 2]))
+    ) {
+      openResourcePicker();
+    }
   }
 
   function handleLine(line) {
     promptVisible = false;
+    if (resourcePicker) {
+      if (resourcePicker.loading) {
+        rl.line = line;
+        rl.cursor = line.length;
+        moveCursor(output, 0, -1);
+        renderResourcePicker();
+        return;
+      }
+      const matches = getPickerMatches(line, line.length);
+      if (matches.length) {
+        selectResource(matches[resourcePicker.selectedIndex]);
+        return;
+      }
+      removeResourcePicker({ redraw: false });
+    }
+
     if (modalWaiter) {
       const waiter = modalWaiter;
       modalWaiter = undefined;
@@ -140,6 +330,7 @@ export function createTerminalUI({ input, output }) {
   }
 
   function handleSigint() {
+    if (resourcePicker) removeResourcePicker();
     if (turnInterruptHandler) {
       const waiter = modalWaiter;
       if (waiter) {
@@ -167,6 +358,8 @@ export function createTerminalUI({ input, output }) {
   function handleClose() {
     if (closing) return;
     inputEnded = true;
+    resourcePicker = undefined;
+    input.removeListener("keypress", handleKeypress);
     const error = abortError();
     idleWaiter?.reject(error);
     modalWaiter?.reject(error);
@@ -218,7 +411,9 @@ export function createTerminalUI({ input, output }) {
   async function askUser(question, options = []) {
     const lines = [`\n${colorize("ai>", "green")} asks: ${sanitize(question)}`];
     if (options.length) {
-      lines.push(...options.map((option, i) => `  ${i + 1}. ${sanitize(option)}`));
+      lines.push(
+        ...options.map((option, i) => `  ${i + 1}. ${sanitize(option)}`),
+      );
     }
     writeAbovePrompt(`${lines.join("\n")}\n`);
 
@@ -261,7 +456,9 @@ export function createTerminalUI({ input, output }) {
     const lines = names.length
       ? ["Remembered tool permissions:", ...names.map((name) => `  ${name}`)]
       : ["No remembered tool permissions."];
-    writeAbovePrompt(`${lines.map((line) => colorize(sanitize(line), "dim")).join("\n")}\n`);
+    writeAbovePrompt(
+      `${lines.map((line) => colorize(sanitize(line), "dim")).join("\n")}\n`,
+    );
   }
 
   function showToolPermissionMessage(message) {
@@ -329,6 +526,8 @@ export function createTerminalUI({ input, output }) {
   function close() {
     if (closing) return;
     closing = true;
+    if (resourcePicker) removeResourcePicker({ redraw: false });
+    input.removeListener("keypress", handleKeypress);
     modalWaiter?.reject(abortError());
     idleWaiter?.reject(abortError());
     if (rl && !rl.closed) rl.close();
