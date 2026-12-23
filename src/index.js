@@ -6,10 +6,8 @@ import { connectMcpServers, discoverMcpTools } from "./mcp.js";
 import { notify } from "./notifications.js";
 import { attachResources } from "./resources.js";
 import { handleStopReason } from "./stop-reasons.js";
-import {
-  loadToolPermissions,
-  saveToolPermissions,
-} from "./tool-permissions.js";
+import { handleSlashCommand } from "./slash-commands/index.js";
+import { loadToolPermissions } from "./tool-permissions.js";
 import { loadBuiltinTools } from "./tools.js";
 import * as terminal from "./terminal-ui.js";
 
@@ -121,54 +119,10 @@ async function continueConversation(
   }
 }
 
-async function handlePermissionCommand(command, permissions) {
-  if (command === "/permissions") {
-    terminal.showToolPermissions(permissions);
-    return true;
-  }
-
-  if (command === "/permissions revoke-all") {
-    await saveToolPermissions(new Set());
-    permissions.clear();
-    terminal.showToolPermissionMessage(
-      "Revoked all remembered tool permissions.",
-    );
-    return true;
-  }
-
-  const revokeMatch = command.match(/^\/permissions revoke (\S+)$/);
-  if (revokeMatch) {
-    const [, toolName] = revokeMatch;
-    if (!permissions.has(toolName)) {
-      terminal.showToolPermissionMessage(
-        `No remembered permission for ${toolName}.`,
-      );
-      return true;
-    }
-
-    const updatedPermissions = new Set(permissions);
-    updatedPermissions.delete(toolName);
-    await saveToolPermissions(updatedPermissions);
-    permissions.delete(toolName);
-    terminal.showToolPermissionMessage(`Revoked permission for ${toolName}.`);
-    return true;
-  }
-
-  if (command.startsWith("/permissions")) {
-    terminal.showToolPermissionMessage(
-      "Usage: /permissions, /permissions revoke <tool-name>, or " +
-        "/permissions revoke-all",
-    );
-    return true;
-  }
-
-  return false;
-}
-
 async function runTurn(messages, tools, contextUsage, permissions) {
   const userMessage = await terminal.readUserMessage();
   if (!userMessage) return;
-  if (await handlePermissionCommand(userMessage, permissions)) return;
+  if (await handleSlashCommand(userMessage, { permissions })) return;
 
   messages.push({
     role: "user",
