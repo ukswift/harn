@@ -106,6 +106,47 @@ filesystem server is restricted to this project directory.
 The built-in `ask_user` tool displays its question in the terminal and returns
 the user's answer to the conversation. It does not require separate approval.
 
+## Stop reasons
+
+Every Messages API response includes a `stop_reason` field explaining why Claude
+stopped generating. Harn does not inspect `stop_reason` yet; it only continues
+the loop when the response contains `tool_use` blocks, and `max_tokens` is
+hard-coded to `1024`.
+
+| `stop_reason` | When it occurs | What to do | Harn status |
+|---|---|---|---|
+| [`end_turn`](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons#end-turn) | Claude completed its response naturally. | Use the response. With async tools, a tool call can still be running: send the call's result when it's ready. | Handled as "done" |
+| [`max_tokens`](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons#max-tokens) | The response reached the `max_tokens` limit. | Raise `max_tokens` or continue the response. An incomplete `tool_use` block must be retried with a higher limit. | Not handled (limit is `1024`) |
+| [`stop_sequence`](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons#stop-sequence) | Claude emitted one of your `stop_sequences`. | Read `stop_sequence` on the response to see which one fired. | Not handled |
+| [`tool_use`](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons#tool-use) | Claude is calling a tool. | Run the tool and return the result. A server tool call still missing its result block completes in a later response. | Handled |
+| [`pause_turn`](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons#pause-turn) | A server-side tool loop reached its iteration limit. | Send the assistant content back, unchanged, with the same tools and no new user message, to continue. | Not handled |
+| [`refusal`](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons#refusal) | Claude declined to respond (returned as HTTP 200, not an error). | Read `stop_details` (refusal category and explanation), inform the user, and retry on a fallback model if appropriate. | Not handled |
+| [`model_context_window_exceeded`](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons#model-context-window-exceeded) | The response filled the model's context window. | Treat the response as truncated; compact history. | Not handled |
+| [`schema_enforcement_failed`](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons#schema-enforcement-failed) | On models later than Claude 5.5, the output never matched your strict output schema. | Discard the response, and don't run its tool calls. | Not handled |
+| [`server_timeout`](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons#server-timeout) (beta) | The API ended a request with Resumable Messages enabled at or before its server timeout. | Treat the response as truncated. Resume the turn if `stop_details.resumption` has the type `available`. | Not handled |
+
+Other response details tied to `stop_reason`:
+
+- `stop_sequence` on the response holds the matched stop sequence when
+  `stop_reason` is `stop_sequence`.
+- `stop_details` is `null` when the `stop_reason` has no additional detail, and
+  otherwise carries details such as the refusal category/explanation or
+  `resumption` status.
+- An empty response (2–3 tokens with no content) can still come back with
+  `end_turn`, usually after tool results. Don't add text blocks directly after a
+  `tool_result` block, and don't resend Claude's completed response unchanged.
+
+Sources: [Stop reasons and fallback](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons)
+and the [Messages API reference](https://platform.claude.com/docs/en/api/messages)
+(`StopReason`, `stop_details`).
+
+The DeepSeek Anthropic-compatible endpoint (`https://api.deepseek.com/anthropic`)
+only returns `end_turn`, `max_tokens`, `stop_sequence`, `tool_use`, `refusal`
+(and `null` in `message_start`), so `pause_turn`,
+`model_context_window_exceeded`, `schema_enforcement_failed`, and
+`server_timeout` can only come from Anthropic directly. See the
+[DeepSeek Messages API reference](https://api-docs.deepseek.com/api/create-message).
+
 ## Planned work
 
 - [x] Add configurable terminal-bell and desktop notifications for important
@@ -114,5 +155,20 @@ the user's answer to the conversation. It does not require separate approval.
 - [x] Persist tool approvals per tool in an ignored local file, with a way to
       revoke them.
 - [ ] Add stream cancellation and listener cleanup during final polishing.
+- [ ] Add a `/compact` command to summarize conversation history on demand.
+- [ ] Auto-compact when context usage crosses a threshold.
+- [ ] Handle non-`end_turn` stop reasons: `max_tokens` (truncated response),
+      `stop_sequence`, `pause_turn` (resend assistant content to continue),
+      `refusal`, `model_context_window_exceeded`, and
+      `schema_enforcement_failed`. Make `max_tokens` configurable instead of
+      hard-coded to `1024`.
+- [ ] Make stop-reason handling provider-aware: DeepSeek's
+      Anthropic-compatible API only emits `end_turn`, `max_tokens`,
+      `stop_sequence`, `tool_use`, `refusal`, and `null`; treat the
+      Anthropic-only values as optional.
+- [ ] Handle PDF attachments on DeepSeek: its Anthropic-compatible API only
+      accepts `file` and `text` sources for `document` blocks, so a base64 PDF
+      block returns `400`. Gate the `document` block by provider or fall back to
+      text extraction.
 - [ ] Implement prompt caching.
 - [ ] Allow configuration and secrets to come from a vault in addition to `.env.local`.
