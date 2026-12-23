@@ -2,6 +2,7 @@
   "mcpServers": {
     "filesystem": {
       "command": "npx",
+      "disabled": false,
       "args": [
         "-y",
         "@modelcontextprotocol/server-filesystem@2.5.0",

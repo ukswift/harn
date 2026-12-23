@@ -1,6 +1,7 @@
+import { mcpCommand } from "./mcp.js";
 import { permissionsCommand } from "./permissions.js";
 
-const commands = [permissionsCommand];
+const commands = [permissionsCommand, mcpCommand];
 
 export function parseSlashCommand(input) {
   if (typeof input !== "string" || !input.startsWith("/")) return null;

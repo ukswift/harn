@@ -7,50 +7,81 @@ const CLIENT_INFO = { name: "harn", version: "1.0.0" };
 const CONFIG_URL = new URL("../mcp.json", import.meta.url);
 const PROJECT_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-export async function connectMcpServers() {
-  const config = JSON.parse(await readFile(CONFIG_URL, "utf8"));
+export async function loadMcpConfig(configUrl = CONFIG_URL) {
+  const config = JSON.parse(await readFile(configUrl, "utf8"));
   const servers = config?.mcpServers;
   if (!servers || typeof servers !== "object" || Array.isArray(servers)) {
     throw new Error('mcp.json must define an object named "mcpServers"');
   }
+  return servers;
+}
 
-  const entries = Object.entries(servers);
+export const mcpServers = [];
+
+export function getMcpServers() {
+  return mcpServers;
+}
+
+export async function connectMcpServers(configUrl = CONFIG_URL) {
+  const configServers = await loadMcpConfig(configUrl);
+
+  const entries = Object.entries(configServers);
   for (const [name, server] of entries) {
     if (typeof server?.command !== "string" || !server.command.trim()) {
       throw new Error(`MCP server "${name}" must define a command`);
     }
   }
 
-  const clients = new Map();
+  mcpServers.length = 0;
   let connectingServer;
   try {
     for (const [name, server] of entries) {
+      if (server.disabled === true) {
+        mcpServers.push({ name, disabled: true });
+        continue;
+      }
       connectingServer = name;
+      const { disabled: _disabled, ...options } = server;
       const client = new Client(CLIENT_INFO);
-      clients.set(name, client);
       const args = server.args?.map((arg) =>
         arg.replaceAll("${PROJECT_ROOT}", PROJECT_ROOT),
       );
       await client.connect(
-        new StdioClientTransport({ ...server, ...(args && { args }) }),
+        new StdioClientTransport({ ...options, ...(args && { args }) }),
       );
+      const { tools } = await client.listTools();
+      mcpServers.push({
+        name,
+        disabled: false,
+        client,
+        tools,
+        toolCount: tools.length,
+      });
     }
   } catch (error) {
-    await Promise.all([...clients.values()].map((client) => client.close()));
+    const clients = mcpServers.flatMap(({ client }) =>
+      client ? [client] : [],
+    );
+    await Promise.all(clients.map((client) => client.close()));
+    mcpServers.length = 0;
     throw new Error(`Failed to connect to MCP server "${connectingServer}"`, {
       cause: error,
     });
   }
 
-  return clients;
+  return mcpServers;
 }
 
-export async function discoverMcpTools(clients) {
+export function discoverMcpTools() {
   const tools = [];
-  for (const [serverName, client] of clients) {
-    const result = await client.listTools();
+  for (const {
+    name: serverName,
+    client,
+    tools: serverTools = [],
+  } of mcpServers) {
+    if (!client) continue;
 
-    for (const tool of result.tools) {
+    for (const tool of serverTools) {
       const name = `mcp_${serverName}_${tool.name}`.replace(
         /[^a-zA-Z0-9_-]/g,
         "_",

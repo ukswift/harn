@@ -94,7 +94,10 @@ Copy `mcp.example.json` to `mcp.json` and add any server credentials there.
 argument placeholder is replaced with the project directory.
 
 Harn loads stdio servers from `mcp.json`, discovers their tools at startup, and
-offers those tools to the AI provider. Tool calls require approval unless that
+offers those tools to the AI provider. Set `"disabled": true` on a server entry
+in `mcp.json` to skip connecting to it. Use `/mcp` to list configured servers
+with their enabled/disabled state and tool counts. Tool calls require approval
+unless that
 individual tool has been remembered. Choose `a` at an approval prompt to always
 allow that tool; Harn saves the permission in the ignored
 `.tool-permissions.json` file. Choose `y` to approve only once, or `N` to deny.

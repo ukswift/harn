@@ -2,7 +2,7 @@ import { argv } from "node:process";
 import { pathToFileURL } from "node:url";
 import { sendMessage } from "./api.js";
 import { config } from "./config.js";
-import { connectMcpServers, discoverMcpTools } from "./mcp.js";
+import { connectMcpServers, discoverMcpTools, getMcpServers } from "./mcp.js";
 import { notify } from "./notifications.js";
 import { attachResources } from "./resources.js";
 import { handleStopReason } from "./stop-reasons.js";
@@ -11,11 +11,8 @@ import { loadToolPermissions } from "./tool-permissions.js";
 import { loadBuiltinTools } from "./tools.js";
 import * as terminal from "./terminal-ui.js";
 
-async function discoverTools(mcpClients) {
-  const tools = [
-    ...loadBuiltinTools(),
-    ...(await discoverMcpTools(mcpClients)),
-  ];
+function discoverTools() {
+  const tools = [...loadBuiltinTools(), ...discoverMcpTools()];
   const names = new Set();
 
   for (const tool of tools) {
@@ -122,7 +119,9 @@ async function continueConversation(
 async function runTurn(messages, tools, contextUsage, permissions) {
   const userMessage = await terminal.readUserMessage();
   if (!userMessage) return;
-  if (await handleSlashCommand(userMessage, { permissions })) return;
+  if (await handleSlashCommand(userMessage, { permissions })) {
+    return;
+  }
 
   messages.push({
     role: "user",
@@ -150,9 +149,9 @@ async function runTurn(messages, tools, contextUsage, permissions) {
 }
 
 async function main() {
-  const mcpClients = await connectMcpServers();
+  await connectMcpServers();
   try {
-    const discoveredTools = await discoverTools(mcpClients);
+    const discoveredTools = discoverTools();
     const permissions = await loadToolPermissions();
     const tools = {
       providerTools: discoveredTools.map(
@@ -177,7 +176,9 @@ async function main() {
     }
   } finally {
     terminal.close();
-    await Promise.all([...mcpClients.values()].map((client) => client.close()));
+    await Promise.all(
+      getMcpServers().flatMap(({ client }) => (client ? [client.close()] : [])),
+    );
   }
 }
 
