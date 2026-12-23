@@ -5,6 +5,7 @@ import { config } from "./config.js";
 import { connectMcpServers, discoverMcpTools } from "./mcp.js";
 import { notify } from "./notifications.js";
 import { attachResources } from "./resources.js";
+import { handleStopReason } from "./stop-reasons.js";
 import {
   loadToolPermissions,
   saveToolPermissions,
@@ -29,15 +30,6 @@ async function discoverTools(mcpClients) {
   return tools;
 }
 
-function makeToolErrorResult(toolUseId, error) {
-  return {
-    type: "tool_result",
-    tool_use_id: toolUseId,
-    content: error instanceof Error ? error.message : String(error),
-    is_error: true,
-  };
-}
-
 async function appendSteering(messages, steeringMessages) {
   const steering = `Additional user direction:\n${steeringMessages.join("\n")}`;
   const content = await attachResources(steering);
@@ -57,40 +49,6 @@ async function appendSteering(messages, steeringMessages) {
   } else {
     throw new Error("Cannot append steering to an unsupported user message.");
   }
-}
-
-export function formatToolResult(result) {
-  const content = result.content.map((block) => {
-    if (block.type === "text") {
-      return { type: "text", text: block.text };
-    }
-    if (block.type === "image") {
-      if (
-        typeof block.data !== "string" ||
-        typeof block.mimeType !== "string"
-      ) {
-        throw new Error("MCP image result is missing data or mimeType");
-      }
-      return {
-        type: "image",
-        source: {
-          type: "base64",
-          media_type: block.mimeType,
-          data: block.data,
-        },
-      };
-    }
-    return { type: "text", text: JSON.stringify(block) };
-  });
-  if (result.structuredContent !== undefined) {
-    content.push({
-      type: "text",
-      text: JSON.stringify(result.structuredContent),
-    });
-  }
-
-  if (content.some((block) => block.type === "image")) return content;
-  return content.map((block) => block.text).join("\n");
 }
 
 export function getContextTokenCount(usage) {
@@ -124,86 +82,6 @@ export function getContextTokenCount(usage) {
   return Number.isSafeInteger(total) ? total : null;
 }
 
-async function executeApprovedToolCalls(
-  toolCalls,
-  toolsByName,
-  permissions,
-  signal,
-) {
-  const results = [];
-
-  for (const toolCall of toolCalls) {
-    if (signal.aborted) {
-      results.push(
-        makeToolErrorResult(
-          toolCall.id,
-          "Turn interrupted before tool execution.",
-        ),
-      );
-      continue;
-    }
-
-    const tool = toolsByName.get(toolCall.name);
-    if (!tool) {
-      results.push(
-        makeToolErrorResult(toolCall.id, `Unknown tool: ${toolCall.name}`),
-      );
-      continue;
-    }
-
-    const requiresApproval = tool.requiresApproval !== false;
-    if (requiresApproval && permissions.has(tool.name)) {
-      terminal.showToolCall(toolCall);
-    }
-    if (requiresApproval && !permissions.has(tool.name)) {
-      notify("Harn is waiting for tool approval.");
-      const decision = await terminal.requestToolApproval(toolCall);
-      if (decision === "deny") {
-        results.push(
-          makeToolErrorResult(toolCall.id, "User denied this tool call."),
-        );
-        continue;
-      }
-      if (decision === "always") {
-        const updatedPermissions = new Set(permissions).add(tool.name);
-        try {
-          await saveToolPermissions(updatedPermissions);
-          permissions.add(tool.name);
-        } catch (error) {
-          terminal.showError(error);
-          results.push(makeToolErrorResult(toolCall.id, error));
-          continue;
-        }
-      }
-    }
-
-    if (signal.aborted) {
-      results.push(
-        makeToolErrorResult(
-          toolCall.id,
-          "Turn interrupted before tool execution.",
-        ),
-      );
-      continue;
-    }
-
-    try {
-      const result = await tool.call(toolCall.input);
-      results.push({
-        type: "tool_result",
-        tool_use_id: toolCall.id,
-        content: formatToolResult(result),
-        ...(result.isError && { is_error: true }),
-      });
-    } catch (error) {
-      if (error?.name === "AbortError" && !signal.aborted) throw error;
-      results.push(makeToolErrorResult(toolCall.id, error));
-    }
-  }
-
-  return results;
-}
-
 async function continueConversation(
   messages,
   tools,
@@ -227,30 +105,19 @@ async function continueConversation(
     const message = await stream.finalMessage();
     signal.throwIfAborted();
     contextUsage.tokens = getContextTokenCount(message.usage);
-    messages.push({ role: "assistant", content: message.content });
 
-    const toolCalls = message.content.filter(
-      (block) => block.type === "tool_use",
-    );
-    const hasText = terminal.showAssistantResponse(message.content);
-    if (!hasText && toolCalls.length === 0) {
-      throw new Error("The provider returned an empty response.");
-    }
-
-    terminal.showTokenUsage(contextUsage.tokens, config.MAX_CONTEXT_TOKENS);
-    if (toolCalls.length === 0) {
-      notify("Assistant response complete.");
-      return;
-    }
-
-    const toolResults = await executeApprovedToolCalls(
-      toolCalls,
-      tools.byName,
+    const shouldContinue = await handleStopReason({
+      message,
+      messages,
+      terminal,
+      contextUsage,
+      maxContextTokens: config.MAX_CONTEXT_TOKENS,
+      notify,
+      tools,
       permissions,
       signal,
-    );
-    messages.push({ role: "user", content: toolResults });
-    signal.throwIfAborted();
+    });
+    if (!shouldContinue) return;
   }
 }
 

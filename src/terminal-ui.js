@@ -465,6 +465,10 @@ export function createTerminalUI({ input, output }) {
     writeAbovePrompt(`${colorize(sanitize(message), "dim")}\n`);
   }
 
+  function showNotice(message) {
+    writeAbovePrompt(`${colorize(sanitize(message), "dim")}\n`);
+  }
+
   function showThinking() {
     writeAbovePrompt(`${colorize("  thinking...", "dim")}\n`);
   }
@@ -547,6 +551,7 @@ export function createTerminalUI({ input, output }) {
     showToolCall,
     showToolPermissionMessage,
     showToolPermissions,
+    showNotice,
     startAssistantProgress,
     setTurnInterruptHandler,
     takeSteeringMessages,
@@ -570,6 +575,7 @@ export const {
   showToolCall,
   showToolPermissionMessage,
   showToolPermissions,
+  showNotice,
   startAssistantProgress,
   setTurnInterruptHandler,
   takeSteeringMessages,
